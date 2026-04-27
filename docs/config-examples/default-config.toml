@@ -20,6 +20,13 @@ auto-reload-config = false
 enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = true
 
+# How new windows are inserted into the tiling tree.
+# Possible values: sibling-of-mru|split-mru
+# - 'sibling-of-mru' (default): append next to the most-recently-used window
+# - 'split-mru':                BSP / Fibonacci - split the MRU window's slot
+# See: https://nikitabobko.github.io/AeroSpace/guide#dynamic-layouts
+tiling-insertion-strategy = 'sibling-of-mru'
+
 # See: https://nikitabobko.github.io/AeroSpace/guide#layouts
 # The 'accordion-padding' specifies the size of accordion padding
 # You can set 0 to disable the padding feature
