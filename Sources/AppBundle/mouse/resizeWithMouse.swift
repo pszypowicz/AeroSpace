@@ -59,16 +59,36 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
             ]
             for (diff, parent, startIndex, pastTheEndIndex) in table {
                 if let parent, let startIndex, let pastTheEndIndex, pastTheEndIndex - startIndex > 0 && abs(diff) > 5 { // 5 pixels should be enough to fight with accumulated floating precision error
-                    let siblingDiff = diff.div(pastTheEndIndex - startIndex).orDie()
                     let orientation = parent.orientation
+                    let siblingCount = pastTheEndIndex - startIndex
 
-                    window.parentsWithSelf.lazy
+                    // Same clamp as ResizeCommand: keep every weight >= MIN_TILING_WEIGHT
+                    // after the change. Without it, dragging a border past the sibling's
+                    // share drives the sibling to <= 0 and macOS apps refuse to shrink
+                    // below their content minimum, leaving them visibly overlapping the
+                    // dragged window. The bug is most visible when alternating drags
+                    // (left, then right) because each drag accumulates on top of an
+                    // already-skewed weight.
+                    let ancestors = window.parentsWithSelf.lazy
                         .prefix(while: { $0 != parent })
                         .filter {
-                            let parent = $0.parent as? TilingContainer
-                            return parent?.orientation == orientation && parent?.layout == .tiles
+                            let p = $0.parent as? TilingContainer
+                            return p?.orientation == orientation && p?.layout == .tiles
                         }
-                        .forEach { $0.setWeight(orientation, $0.getWeightBeforeResize(orientation) + diff) }
+                    let minAncestorWeight = ancestors.map { $0.getWeightBeforeResize(orientation) }.min() ?? CGFloat.greatestFiniteMagnitude
+                    let minSiblingWeight = parent.children[startIndex ..< pastTheEndIndex]
+                        .map { $0.getWeightBeforeResize(orientation) }.min() ?? CGFloat.greatestFiniteMagnitude
+                    // diff >= MIN - minAncestor (lower bound from ancestors getting +diff)
+                    // diff <= (minSibling - MIN) * siblingCount (upper bound from siblings getting -diff/n)
+                    let lowerBound = MIN_TILING_WEIGHT - minAncestorWeight
+                    let upperBound = (minSiblingWeight - MIN_TILING_WEIGHT) * CGFloat(siblingCount)
+                    if lowerBound > upperBound { continue } // impossible clamp; happens only when weights are already < MIN
+                    let clampedDiff = max(lowerBound, min(upperBound, diff))
+                    if abs(clampedDiff) < .ulpOfOne { continue }
+
+                    let siblingDiff = clampedDiff.div(siblingCount).orDie()
+
+                    ancestors.forEach { $0.setWeight(orientation, $0.getWeightBeforeResize(orientation) + clampedDiff) }
                     for sibling in parent.children[startIndex ..< pastTheEndIndex] {
                         sibling.setWeight(orientation, sibling.getWeightBeforeResize(orientation) - siblingDiff)
                     }
