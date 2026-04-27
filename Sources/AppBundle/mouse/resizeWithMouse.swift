@@ -30,7 +30,21 @@ func resetManipulatedWithMouseIfPossible() async throws {
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
         }
-        scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, optimisticallyPreLayoutWorkspaces: true)
+        // Run the heavy refresh inline rather than scheduling it. The
+        // leftMouseUp callback that calls us also issues its own
+        // 'scheduleCancellableCompleteRefreshSession' a few lines later,
+        // and that schedule shares 'activeRefreshTask' with whatever we
+        // schedule here, so a scheduled refresh would be cancelled before
+        // its optimistic pre-layout pass had a chance to reposition the
+        // just-released window to its post-drag weight. Without that
+        // pass, the next drag computes its diff against a stale
+        // 'lastAppliedLayoutPhysicalRect' and the layout drifts further
+        // each iteration.
+        await runHeavyCompleteRefreshSession(
+            .resetManipulatedWithMouse,
+            cancellable: false,
+            optimisticallyPreLayoutWorkspaces: true,
+        )
     }
 }
 
