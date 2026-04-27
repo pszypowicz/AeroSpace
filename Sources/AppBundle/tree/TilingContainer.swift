@@ -53,6 +53,14 @@ extension TilingContainer {
             (child as? TilingContainer)?.normalizeOppositeOrientationForNestedContainers()
         }
     }
+
+    /// Flip this container's orientation without touching ancestors. Used by
+    /// the BSP-shape fold to repair the alternation invariant when an existing
+    /// wrapper is moved inside a new wrapper that shares its orientation.
+    @MainActor
+    func flipOrientationInPlace() {
+        _orientation = _orientation.opposite
+    }
 }
 
 enum Layout: String {

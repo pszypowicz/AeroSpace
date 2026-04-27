@@ -15,46 +15,88 @@ extension Workspace {
         }
         if isNormalizationEnabled(.bspShape) {
             rootTilingContainer.normalizeBspShape()
+            // bsp-shape iteratively folds top-2 MRU children into wrappers, and
+            // a wrapper created in one iteration can be moved inside another
+            // wrapper of the same orientation in a later iteration. Re-run
+            // opposite-orientation to repair any same-orientation nesting the
+            // fold introduced.
+            if isNormalizationEnabled(.oppositeOrientationForNestedContainers) {
+                rootTilingContainer.normalizeOppositeOrientationForNestedContainers()
+            }
         }
     }
 }
 
 extension TilingContainer {
-    /// Right-deep fold of any non-BSP `tiles` container into binary BSP shape.
+    /// Fold a non-BSP `tiles` container into binary BSP shape using the focus
+    /// signal already tracked in `_mruChildren`.
     ///
-    /// For a `tiles` container with more than two children, keep `children[0]` in
-    /// place and move `children[1...]` into a new opposite-orientation `tiles`
-    /// wrapper at index 1, then recurse into the wrapper (which itself may need
-    /// folding). An already-BSP tree is a fixed point of this transform.
+    /// Each iteration finds the two most-recently-bound children (top of the
+    /// MRU stack) and wraps them together in a new opposite-orientation `tiles`
+    /// container at the lower-index member's position. Other children stay put.
+    /// Repeat until `children.count <= 2`. Then recurse into each child.
     ///
-    /// `accordion` containers and their descendants are skipped: accordion is an
-    /// explicit user choice and remains an escape island inside BSP workspaces.
+    /// Why MRU? After a new window is bound (via `siblingOfMru`-style
+    /// insertion), `_mruChildren[0]` is that new window and `_mruChildren[1]`
+    /// is whatever was focused before. Wrapping those two together
+    /// reproduces traditional BSP behaviour: the new window splits the focused
+    /// window's slot, and existing windows that the user wasn't interacting
+    /// with don't move. This is the focus-context that a position-only fold
+    /// (`children[0]` + `children[1...]`) loses.
     ///
-    /// Weights are reset to a uniform value (1) at every level of the fold rather
-    /// than carrying over the pre-fold weights. The pre-fold weights reflect a
-    /// flat layout (`layoutTiles` equalises N siblings to `parent_dim / N`), so
-    /// preserving them through the fold leaks the flat-layout proportions into
-    /// the BSP tree (a 3-window flat tree would yield a 1/3 + 2/3 horizontal
-    /// split instead of the 50/50 BSP expects). With uniform weights every BSP
-    /// level lays out 50/50 after the next `layoutTiles` pass, and a subsequent
-    /// close + flatten leaves the surviving sibling at the same uniform share, so
-    /// the parent re-equalises cleanly.
+    /// `accordion` containers and their descendants are skipped: accordion is
+    /// an explicit user choice and remains an escape island inside BSP
+    /// workspaces. Already-BSP trees (every `tiles` node has at most two
+    /// children) are a fixed point.
+    ///
+    /// Weights are reset to a uniform value (1) at every level of the fold so
+    /// `layoutTiles` produces 50/50 splits and a subsequent close + flatten
+    /// leaves the surviving sibling at the same share. See the previous fix
+    /// (`fix: use uniform weights when folding into BSP shape`) for the
+    /// reasoning.
     @MainActor func normalizeBspShape() {
-        if layout == .tiles && children.count > 2 {
-            let tail = Array(children.dropFirst())
-            for child in tail {
-                child.unbindFromParent()
-            }
-            children[0].setWeight(orientation, 1)
+        while layout == .tiles && children.count > 2 {
+            // Top-2 MRU children, falling back to children[0]/children[1] if
+            // the MRU stack is incomplete (defensive; in practice every bind
+            // calls markAsMostRecentChild so the stack mirrors children).
+            let mru = mruChildrenOrdered
+            guard let mostRecent = mru.first ?? children.first,
+                  let secondMostRecent = mru.dropFirst().first ?? children.dropFirst().first,
+                  mostRecent !== secondMostRecent else { break }
+            guard let mruIdx = mostRecent.ownIndex,
+                  let secondIdx = secondMostRecent.ownIndex else { break }
+
+            // Place the wrapper at the lower-index pivot. Bind the lower-index
+            // member first so the in-tree visual order matches the array order
+            // the user perceived before the fold.
+            let pivotIdx = min(mruIdx, secondIdx)
+            let firstChild = mruIdx < secondIdx ? mostRecent : secondMostRecent
+            let secondChild = mruIdx < secondIdx ? secondMostRecent : mostRecent
+            firstChild.unbindFromParent()
+            secondChild.unbindFromParent()
             let wrapper = TilingContainer(
                 parent: self,
                 adaptiveWeight: 1,
                 orientation.opposite,
                 .tiles,
-                index: 1,
+                index: pivotIdx,
             )
-            for (i, child) in tail.enumerated() {
-                child.bind(to: wrapper, adaptiveWeight: 1, index: i)
+            firstChild.bind(to: wrapper, adaptiveWeight: 1, index: 0)
+            secondChild.bind(to: wrapper, adaptiveWeight: 1, index: 1)
+            // Repair the alternation invariant locally: if a child we just moved
+            // into the wrapper is itself a TilingContainer that shares the
+            // wrapper's orientation, flip it. This keeps BSP's recursive
+            // tiles/v_tiles alternation correct even when the user has the
+            // opposite-orientation normaliser disabled.
+            for child in [firstChild, secondChild] {
+                if let container = child as? TilingContainer, container.orientation == wrapper.orientation {
+                    container.flipOrientationInPlace()
+                }
+            }
+            // Reset surviving siblings' weights so the post-fold layoutTiles
+            // distributes evenly with the new wrapper.
+            for sibling in children where sibling !== wrapper {
+                sibling.setWeight(orientation, 1)
             }
         }
         for child in children {
