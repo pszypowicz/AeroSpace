@@ -25,27 +25,72 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    if currentlyManipulatedWithMouseWindowId != nil {
-        currentlyManipulatedWithMouseWindowId = nil
-        for workspace in Workspace.all {
-            workspace.resetResizeWeightBeforeResizeRecursive()
-        }
-        // Run the heavy refresh inline rather than scheduling it. The
-        // leftMouseUp callback that calls us also issues its own
-        // 'scheduleCancellableCompleteRefreshSession' a few lines later,
-        // and that schedule shares 'activeRefreshTask' with whatever we
-        // schedule here, so a scheduled refresh would be cancelled before
-        // its optimistic pre-layout pass had a chance to reposition the
-        // just-released window to its post-drag weight. Without that
-        // pass, the next drag computes its diff against a stale
-        // 'lastAppliedLayoutPhysicalRect' and the layout drifts further
-        // each iteration.
-        await runHeavyCompleteRefreshSession(
-            .resetManipulatedWithMouse,
-            cancellable: false,
-            optimisticallyPreLayoutWorkspaces: true,
-        )
+    guard let manipulatedId = currentlyManipulatedWithMouseWindowId else { return }
+    currentlyManipulatedWithMouseWindowId = nil
+    for workspace in Workspace.all {
+        workspace.resetResizeWeightBeforeResizeRecursive()
     }
+
+    // Reconcile weights from actual AX rects before the heavy refresh.
+    // Each mouse-resize tick reshapes weights from a diff against the
+    // dragged window's 'lastAppliedLayoutPhysicalRect'. macOS doesn't
+    // always honour our 'setAxFrame' calls (apps refuse to shrink below
+    // their content minimum, sub-pixel rounding, etc.), so over multiple
+    // drags the weight state drifts away from what's actually on screen.
+    // Reading every tile's real AX rect on mouseUp and writing those
+    // dimensions back into 'adaptiveWeight' makes reality the source of
+    // truth at the moment of release. The subsequent layoutWorkspaces
+    // pass then snaps any stale rect-from-AX-quirks to a clean tiled
+    // state. Without this, alternating-direction drags compound their
+    // errors and 'click another window to fix it' was the only recovery.
+    if let window = Window.get(byId: manipulatedId), let workspace = window.nodeWorkspace {
+        try await reconcileWeightsFromAxRects(workspace)
+    }
+
+    // Run the heavy refresh inline rather than scheduling it. The
+    // leftMouseUp callback that calls us also issues its own
+    // 'scheduleCancellableCompleteRefreshSession' a few lines later,
+    // and that schedule shares 'activeRefreshTask' with whatever we
+    // schedule here, so a scheduled refresh would be cancelled before
+    // its optimistic pre-layout pass had a chance to reposition the
+    // just-released window to its post-drag weight.
+    await runHeavyCompleteRefreshSession(
+        .resetManipulatedWithMouse,
+        cancellable: false,
+        optimisticallyPreLayoutWorkspaces: true,
+    )
+}
+
+/// Walk the tiling tree of `workspace` and overwrite each tile's
+/// `adaptiveWeight` with the actual on-screen dimension along its parent's
+/// orientation. Reads `getAxRect()` for every leaf window; containers
+/// borrow the dimension from any descendant leaf (all descendants of a
+/// container share its extent in the parent's orientation by construction).
+@MainActor
+private func reconcileWeightsFromAxRects(_ workspace: Workspace) async throws {
+    func leafRectDimension(_ node: TreeNode, _ orientation: Orientation) async throws -> CGFloat? {
+        if let window = node as? Window {
+            return try await window.getAxRect()?.getDimension(orientation)
+        }
+        for leaf in node.allLeafWindowsRecursive {
+            if let dim = try await leaf.getAxRect()?.getDimension(orientation) {
+                return dim
+            }
+        }
+        return nil
+    }
+    func recurse(_ container: TilingContainer) async throws {
+        let orientation = container.orientation
+        for child in container.children {
+            if let dim = try await leafRectDimension(child, orientation) {
+                child.setWeight(orientation, dim)
+            }
+            if let inner = child as? TilingContainer {
+                try await recurse(inner)
+            }
+        }
+    }
+    try await recurse(workspace.rootTilingContainer)
 }
 
 private let adaptiveWeightBeforeResizeWithMouseKey = TreeNodeUserDataKey<CGFloat>(key: "adaptiveWeightBeforeResizeWithMouseKey")
