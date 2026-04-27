@@ -84,7 +84,7 @@ struct ResizeCommand: Command { // todo cover with tests
         // In production this never happens (layoutTiles renormalizes weights to
         // the parent's pixel dimension on every pass, which is always >> MIN);
         // it only comes up in unit tests where weights are synthesized by hand.
-        if nodeMinDiff > siblingMaxDiff { return true }
+        if nodeMinDiff > siblingMaxDiff { return .succ }
 
         let diff = max(nodeMinDiff, min(siblingMaxDiff, requestedDiff))
 
