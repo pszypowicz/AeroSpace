@@ -21,27 +21,31 @@ extension TilingContainer {
     /// `accordion` containers and their descendants are skipped: accordion is an
     /// explicit user choice and remains an escape island inside BSP workspaces.
     ///
-    /// Weight handling is best-effort: the wrapper inherits the sum of the folded
-    /// children's weights along the parent's orientation, and the folded children
-    /// keep their `adaptiveWeight` verbatim. `layoutTiles` renormalises weights to
-    /// the parent's pixel dimension on every layout pass, so the post-fold sizes
-    /// reflect each child's relative share among its new siblings.
+    /// Weights are reset to a uniform value (1) at every level of the fold rather
+    /// than carrying over the pre-fold weights. The pre-fold weights reflect a
+    /// flat layout (`layoutTiles` equalises N siblings to `parent_dim / N`), so
+    /// preserving them through the fold leaks the flat-layout proportions into
+    /// the BSP tree (a 3-window flat tree would yield a 1/3 + 2/3 horizontal
+    /// split instead of the 50/50 BSP expects). With uniform weights every BSP
+    /// level lays out 50/50 after the next `layoutTiles` pass, and a subsequent
+    /// close + flatten leaves the surviving sibling at the same uniform share, so
+    /// the parent re-equalises cleanly.
     @MainActor func normalizeBspShape() {
         if layout == .tiles && children.count > 2 {
-            let tail = children.dropFirst().map { (child: $0, weight: $0.getWeight(orientation)) }
-            let tailWeightSum = tail.reduce(0.0) { $0 + $1.weight }
-            for item in tail {
-                item.child.unbindFromParent()
+            let tail = Array(children.dropFirst())
+            for child in tail {
+                child.unbindFromParent()
             }
+            children[0].setWeight(orientation, 1)
             let wrapper = TilingContainer(
                 parent: self,
-                adaptiveWeight: tailWeightSum,
+                adaptiveWeight: 1,
                 orientation.opposite,
                 .tiles,
                 index: 1,
             )
-            for (i, item) in tail.enumerated() {
-                item.child.bind(to: wrapper, adaptiveWeight: item.weight, index: i)
+            for (i, child) in tail.enumerated() {
+                child.bind(to: wrapper, adaptiveWeight: 1, index: i)
             }
         }
         for child in children {
