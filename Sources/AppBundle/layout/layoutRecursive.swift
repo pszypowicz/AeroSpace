@@ -35,6 +35,10 @@ extension TreeNode {
                     } else {
                         lastAppliedLayoutPhysicalRect = physicalRect
                         window.isFullscreen = false
+                        // [DEBUG] One line per window the layout pass writes to.
+                        // Lets us see what rect the daemon TOLD the app to be,
+                        // independently of what the app then renders as.
+                        debugLog("layout-set", "win=\(window.windowId) app=\(window.app.name ?? "?") workspace=\(context.workspace.name) requested=\(formatRect(physicalRect))")
                         window.setAxFrame(point, CGSize(width: width, height: height))
                     }
                 }

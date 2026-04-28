@@ -191,7 +191,13 @@ private func layoutWorkspaces() async throws {
     for monitor in monitors {
         let workspace = monitor.activeWorkspace
         workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
+        // [DEBUG] One line per workspace becoming the active workspace on its
+        // monitor. Pre-layout snapshot tells us what the daemon thought reality
+        // looked like; post-layout audit flags any sibling-pair tiling defect
+        // in the rects the layout pass just requested.
+        debugLog("workspace-show", "workspace=\(workspace.name) monitor=\(monitor.name) leaves=\(workspace.allLeafWindowsRecursive.count)")
         try await workspace.layoutWorkspace()
+        auditLayoutTiling(workspace)
     }
     for workspace in Workspace.all where !workspace.isVisible {
         let corner = monitorToOptimalHideCorner[workspace.workspaceMonitor.rect.topLeftCorner] ?? .bottomRightCorner
