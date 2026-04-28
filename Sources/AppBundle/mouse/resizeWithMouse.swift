@@ -4,24 +4,43 @@ import Common
 @MainActor
 private var resizeWithMouseTask: Task<(), any Error>? = nil
 
-/// Earliest time after which AX resize notifications may once again drive
-/// `resizeWithMouse`. Set to "now + 250 ms" by `resetManipulatedWithMouseIfPossible`
-/// so the reconcile-triggered refresh that fires `setAxFrame` for every window
-/// (which in turn fires `KAXResizedNotification` events back at us) cannot be
-/// misinterpreted as a new user drag and run the resize math again. Without
-/// this gate, a single user gesture can produce two passes of weight reshape:
-/// once for the real drag, once for the phantom AX events the daemon's own
-/// refresh stirred up.
+/// Lifecycle of the resize-with-mouse interaction. Transitions:
+///   .idle        -> .dragging      first tick of a user drag (set by `resizeWithMouse`)
+///   .dragging    -> .postRelease   `resetManipulatedWithMouseIfPossible` runs on lmb-up
+///   .postRelease -> .idle          implicit, once `until` passes; or explicit on next .dragging
+///
+/// The `.postRelease` window covers the period after lmb-up where the
+/// daemon's own `setAxFrame` calls (from the post-release refresh) fire
+/// `KAXResizedNotification` events back at us. Without the
+/// `shouldSuppressAxResize` query, a single user gesture would produce two
+/// passes of weight reshape: once for the real drag, once for the phantom
+/// AX events the daemon's own refresh stirred up.
+enum ResizeMouseState {
+    case idle
+    case dragging(windowId: UInt32)
+    case postRelease(until: Date)
+
+    /// True while AX `KAXResizedNotification` events should be treated as
+    /// layout traffic (refresh-only) rather than user input. Returns false
+    /// once a `.postRelease` deadline has passed even if the state hasn't
+    /// transitioned back to `.idle` - the next `.dragging` write will flip
+    /// the state explicitly, no eager cleanup needed.
+    var shouldSuppressAxResize: Bool {
+        if case let .postRelease(until) = self, Date() < until { return true }
+        return false
+    }
+}
+
 @MainActor
-private var resizeQuietPeriodUntil: Date = .distantPast
+private var resizeMouseState: ResizeMouseState = .idle
 
 func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
     let windowId = ax.containingWindowId()
     Task { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
-        // Early exit: gate was set before this Task started running.
-        if Date() < resizeQuietPeriodUntil {
+        // Pre-await suppression: `.postRelease` from a recent lmb-up.
+        if resizeMouseState.shouldSuppressAxResize {
             debugLog("quiet-period-hit", "wid=\(windowId.map { String($0) } ?? "?") pre-await")
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
@@ -31,13 +50,11 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
             return
         }
         // Re-check synchronously AFTER the await. lmb-up's Task may have
-        // set the gate (and released the button) while we were suspended.
-        // Both `isManipulatedWithMouse`'s internal `isLeftMouseButtonDown`
-        // check and our outer gate check evaluated true before the await,
-        // but the world can change while we yield. Without this re-check,
-        // the daemon's own setAxFrame events end up driving phantom resize
-        // math after the user has already let go.
-        if Date() < resizeQuietPeriodUntil {
+        // transitioned the state to `.postRelease` (and released the
+        // button) while we were suspended. The button-down check stays
+        // separate because button state is an external input, not part of
+        // the state machine.
+        if resizeMouseState.shouldSuppressAxResize {
             debugLog("quiet-period-hit", "wid=\(windowId) post-await")
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
@@ -60,28 +77,27 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    guard let manipulatedId = currentlyManipulatedWithMouseWindowId else { return }
+    guard case let .dragging(manipulatedId) = resizeMouseState else { return }
+    // Transition .dragging -> .postRelease atomically before any await
+    // below. The reconcile that follows has many `await window.getAxRect()`
+    // calls; while we're suspended on those, AX KAXResizedNotification
+    // events arrive at resizedObs and were being misinterpreted as a new
+    // user drag. With the state in `.postRelease`, the next call into
+    // resizedObs sees `shouldSuppressAxResize` and bails into a refresh
+    // instead of running resize math against post-mouseup rects.
+    // 500 ms covers reconcile + post-reconcile refresh; legitimate user
+    // re-drags within that window get debounced (acceptable).
+    resizeMouseState = .postRelease(until: Date().addingTimeInterval(0.5))
     currentlyManipulatedWithMouseWindowId = nil
-    // Open the quiet period BEFORE any await below. The reconcile pass that
-    // follows has many `await window.getAxRect()` calls; while we're
-    // suspended on those, AX KAXResizedNotification events arrive at
-    // resizedObs and were being misinterpreted as a new user drag (phantom
-    // re-entry). Setting the gate synchronously here means resizedObs sees
-    // it on the very next tick and bails into a refresh instead of running
-    // resize math against post-mouseup rects. 500 ms covers reconcile +
-    // post-reconcile refresh; legitimate user re-drags within that window
-    // get debounced (acceptable).
-    resizeQuietPeriodUntil = Date().addingTimeInterval(0.5)
-    debugLog("quiet-period", "until=+500ms (suppressing AX-driven resize re-entry)")
-    // Also cancel any in-flight resize-with-mouse task. The outer
-    // resizedObs gate catches NEW Tasks but a previously-dispatched inner
-    // Task that's currently suspended on an await (getAxRect, dumpWorkspaceState)
-    // would otherwise resume after lmb-up and run mouse-tick math against
-    // post-release rects. Canceling forces the next `try await` inside
-    // resizeWithMouse to throw CancellationError.
+    // Cancel any in-flight resize-with-mouse task too. The state-machine
+    // suppression catches NEW Tasks dispatched into resizedObs, but a
+    // previously-dispatched inner Task that's currently suspended on an
+    // await (getAxRect, dumpWorkspaceState) would otherwise resume and run
+    // mouse-tick math against post-release rects. Cancellation forces the
+    // next `try await` inside resizeWithMouse to throw CancellationError.
     resizeWithMouseTask?.cancel()
     resizeWithMouseTask = nil
-    debugLog("quiet-period", "cancelled in-flight resizeWithMouseTask")
+    debugLog("quiet-period", "until=+500ms (state .postRelease, in-flight task cancelled)")
     for workspace in Workspace.all {
         workspace.resetResizeWeightBeforeResizeRecursive()
     }
@@ -223,15 +239,23 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
         case .tilingContainer:
             guard let rect = try await window.getAxRect() else { return }
             guard let lastAppliedLayoutRect = window.lastAppliedLayoutPhysicalRect else { return }
-            // Claim the manipulated-window slot before any further work. If
-            // we set this only at the end of the function (as the original
-            // code did), `lmb-up` arriving mid-execution sees
-            // `currentlyManipulatedWithMouseWindowId == nil` and
-            // `resetManipulatedWithMouseIfPossible` returns early without
-            // running the reconcile, leaving the daemon's view of the
-            // dragged window's weight permanently out of sync with the
-            // user's drag.
-            let isFirstTickOfDrag = currentlyManipulatedWithMouseWindowId != window.windowId
+            // Transition the state machine to .dragging before any further
+            // work. If we deferred this to the end of the function (as the
+            // original code did), `lmb-up` arriving mid-execution would see
+            // the state still in .idle and `resetManipulatedWithMouseIfPossible`
+            // would return early without running the reconcile, leaving the
+            // daemon's view of the dragged window's weight permanently out of
+            // sync with the user's drag.
+            let isFirstTickOfDrag: Bool
+            if case let .dragging(id) = resizeMouseState, id == window.windowId {
+                isFirstTickOfDrag = false
+            } else {
+                isFirstTickOfDrag = true
+                resizeMouseState = .dragging(windowId: window.windowId)
+            }
+            // Mirror the state into the legacy `currentlyManipulatedWithMouseWindowId`
+            // global so `layoutRecursive.swift:30` and `moveWithMouse.swift`
+            // continue to see consistent values.
             currentlyManipulatedWithMouseWindowId = window.windowId
             // [DEBUG] Mouse-down: detected when this is the first tick of a drag
             // session for this window. Snapshot cursor + initial rect + which
@@ -312,7 +336,10 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                     debugLog("mouse-tick", "win=\(window.windowId) dir=\(directionNames[i]) diff=\(diff.rounded()) clampedDiff=\(clampedDiff.rounded()) lower=\(lowerBound.rounded()) upper=\(upperBound.rounded()) cursor=(\(Int(cursor.x.rounded())),\(Int(cursor.y.rounded()))) parent=\(parent.layout)(\(orientation),\(siblingCount)c) ancestors=\(ancestorWeightsBefore.map { Int($0.rounded()) })->\(ancestorWeightsAfter.map { Int($0.rounded()) }) siblings=\(siblingWeightsBefore.map { Int($0.rounded()) })->\(siblingWeightsAfter.map { Int($0.rounded()) })")
                 }
             }
-            currentlyManipulatedWithMouseWindowId = window.windowId
+            // The state-machine transition + currentlyManipulatedWithMouseWindowId
+            // mirror happen at the top of this case (line ~250). The trailing
+            // write that used to live here is redundant with the early claim
+            // and has been removed.
     }
 }
 
