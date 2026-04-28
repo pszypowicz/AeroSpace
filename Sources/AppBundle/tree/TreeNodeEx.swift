@@ -66,6 +66,24 @@ extension TreeNode {
         anyLeafWindowRecursive == nil
     }
 
+    /// Minimum weight this node may hold along `orientation` after a resize.
+    /// Combines the global tiling floor (`MIN_TILING_WEIGHT`) with any
+    /// per-app observed content minimum learned from prior layout-pass
+    /// refusals. For containers, takes the largest content min across every
+    /// descendant window - the container can't shrink below the worst app
+    /// inside it.
+    @MainActor
+    func effectiveMinWeight(_ orientation: Orientation) -> CGFloat {
+        let appFloor: CGFloat = if let window = self as? Window {
+            window.app.observedContentMinSize?.getDimension(orientation) ?? 0
+        } else {
+            allLeafWindowsRecursive
+                .compactMap { $0.app.observedContentMinSize?.getDimension(orientation) }
+                .max() ?? 0
+        }
+        return max(MIN_TILING_WEIGHT, appFloor)
+    }
+
     @MainActor
     var hWeight: CGFloat {
         get { getWeight(.h) }

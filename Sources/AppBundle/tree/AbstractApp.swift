@@ -1,3 +1,4 @@
+import AppKit
 import Common
 
 protocol AbstractApp: AnyObject, Hashable, AeroAny {
@@ -8,6 +9,13 @@ protocol AbstractApp: AnyObject, Hashable, AeroAny {
     var name: String? { get }
     var execPath: String? { get }
     var bundlePath: String? { get }
+
+    /// Smallest size we have empirically seen the app's windows refuse to
+    /// shrink below, observed by comparing the layout-pass requested rect to
+    /// the actual on-screen rect. `nil` means no refusal observed; the clamp
+    /// falls back to `MIN_TILING_WEIGHT`. Process-lifetime only - not
+    /// persisted across restarts. Updated by `reconcileWeightsFromAxRects`.
+    @MainActor var observedContentMinSize: CGSize? { get set }
 }
 
 extension AbstractApp {

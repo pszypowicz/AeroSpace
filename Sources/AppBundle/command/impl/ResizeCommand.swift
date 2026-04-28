@@ -68,22 +68,29 @@ struct ResizeCommand: Command { // todo cover with tests
             case .subtract(let unit): -CGFloat(unit)
         }
 
-        // Clamp so neither the focused node nor any sibling drops below MIN_TILING_WEIGHT.
-        // Lower bound on diff (from the focused node): node.weight + diff >= MIN  ⇒  diff >= MIN - node.weight
-        // Upper bound on diff (from each sibling):     sibling.weight - diff/(n-1) >= MIN
-        //                                              ⇒  diff <= (sibling.weight - MIN) * (n - 1)
-        let nodeMinDiff = MIN_TILING_WEIGHT - node.getWeight(orientation)
+        // Clamp so neither the focused node nor any sibling drops below its
+        // 'effectiveMinWeight' along this orientation. That floor is the
+        // larger of MIN_TILING_WEIGHT and any per-app observed content
+        // minimum learned from prior layout-pass refusals - so a Safari
+        // sibling whose app refused to shrink below ~480 px stays >= 480 px
+        // here, not just >= 100.
+        // Lower bound on diff (from the focused node): node.weight + diff >= floor   ⇒  diff >= floor - node.weight
+        // Upper bound on diff (from each sibling):     sibling.weight - diff/(n-1) >= floor
+        //                                              ⇒  diff <= (sibling.weight - floor) * (n - 1)
+        let nodeMinDiff = node.effectiveMinWeight(orientation) - node.getWeight(orientation)
         let siblingMaxDiff: CGFloat = parent.children.lazy
             .filter { $0 != node }
-            .map { ($0.getWeight(parent.orientation) - MIN_TILING_WEIGHT) * CGFloat(parent.children.count - 1) }
+            .map { ($0.getWeight(parent.orientation) - $0.effectiveMinWeight(parent.orientation)) * CGFloat(parent.children.count - 1) }
             .min() ?? CGFloat.greatestFiniteMagnitude
 
         // If the constraints are mutually unsatisfiable - i.e. at least one side is
-        // already below MIN_TILING_WEIGHT so no diff keeps both sides ≥ MIN - bail
-        // out cleanly rather than picking one constraint and violating the other.
-        // In production this never happens (layoutTiles renormalizes weights to
-        // the parent's pixel dimension on every pass, which is always >> MIN);
-        // it only comes up in unit tests where weights are synthesized by hand.
+        // already below its effective floor so no diff keeps both sides above it -
+        // bail out cleanly rather than picking one constraint and violating the
+        // other. In production this never happens (layoutTiles renormalizes
+        // weights to the parent's pixel dimension on every pass, which is
+        // always >> any reasonable floor); it only comes up in unit tests
+        // where weights are synthesized by hand or after an app changed its
+        // content minimum at runtime.
         if nodeMinDiff > siblingMaxDiff { return .succ }
 
         let diff = max(nodeMinDiff, min(siblingMaxDiff, requestedDiff))

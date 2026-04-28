@@ -63,3 +63,7 @@ extension Rect {
 
     func getDimension(_ orientation: Orientation) -> CGFloat { orientation == .h ? width : height }
 }
+
+extension CGSize {
+    func getDimension(_ orientation: Orientation) -> CGFloat { orientation == .h ? width : height }
+}

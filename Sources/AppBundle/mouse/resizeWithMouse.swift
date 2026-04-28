@@ -93,6 +93,28 @@ private func reconcileWeightsFromAxRects(_ workspace: Workspace) async throws {
         }
     }
     try await recurse(workspace.rootTilingContainer)
+
+    // Learn each app's content minimum from observed refusals: if a leaf's
+    // actual AX rect exceeds the rect the layout pass last requested, the
+    // app refused to shrink below that size and its content minimum is at
+    // least the actual extent. Recorded per-app and consulted by the
+    // resize clamps so subsequent operations don't try to shrink past it.
+    // Monotonic-grow only - we never shrink the recorded minimum, which
+    // can over-clamp if an app's content minimum drops at runtime (e.g.
+    // user closes a sidebar). A daemon restart resets the cache.
+    let refusalEpsilon: CGFloat = 1
+    for window in workspace.allLeafWindowsRecursive {
+        guard let actual = try await window.getAxRect() else { continue }
+        guard let requested = window.lastAppliedLayoutPhysicalRect else { continue }
+        let widthRefused = actual.width > requested.width + refusalEpsilon
+        let heightRefused = actual.height > requested.height + refusalEpsilon
+        guard widthRefused || heightRefused else { continue }
+        let prev = window.app.observedContentMinSize ?? .zero
+        window.app.observedContentMinSize = CGSize(
+            width: widthRefused ? max(prev.width, actual.width) : prev.width,
+            height: heightRefused ? max(prev.height, actual.height) : prev.height,
+        )
+    }
 }
 
 private let adaptiveWeightBeforeResizeWithMouseKey = TreeNodeUserDataKey<CGFloat>(key: "adaptiveWeightBeforeResizeWithMouseKey")
@@ -123,27 +145,35 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                     let orientation = parent.orientation
                     let siblingCount = pastTheEndIndex - startIndex
 
-                    // Same clamp as ResizeCommand: keep every weight >= MIN_TILING_WEIGHT
-                    // after the change. Without it, dragging a border past the sibling's
-                    // share drives the sibling to <= 0 and macOS apps refuse to shrink
-                    // below their content minimum, leaving them visibly overlapping the
-                    // dragged window. The bug is most visible when alternating drags
-                    // (left, then right) because each drag accumulates on top of an
-                    // already-skewed weight.
+                    // Same clamp as ResizeCommand: keep every weight above its
+                    // 'effectiveMinWeight' (max of MIN_TILING_WEIGHT and any
+                    // per-app observed content minimum) after the change.
+                    // Without it, dragging a border past the sibling's share
+                    // drives the sibling to <= 0 and macOS apps refuse to
+                    // shrink below their content minimum, leaving them
+                    // visibly overlapping the dragged window. The bug is most
+                    // visible when alternating drags (left, then right)
+                    // because each drag accumulates on top of an already-
+                    // skewed weight.
                     let ancestors = window.parentsWithSelf.lazy
                         .prefix(while: { $0 != parent })
                         .filter {
                             let p = $0.parent as? TilingContainer
                             return p?.orientation == orientation && p?.layout == .tiles
                         }
-                    let minAncestorWeight = ancestors.map { $0.getWeightBeforeResize(orientation) }.min() ?? CGFloat.greatestFiniteMagnitude
-                    let minSiblingWeight = parent.children[startIndex ..< pastTheEndIndex]
-                        .map { $0.getWeightBeforeResize(orientation) }.min() ?? CGFloat.greatestFiniteMagnitude
-                    // diff >= MIN - minAncestor (lower bound from ancestors getting +diff)
-                    // diff <= (minSibling - MIN) * siblingCount (upper bound from siblings getting -diff/n)
-                    let lowerBound = MIN_TILING_WEIGHT - minAncestorWeight
-                    let upperBound = (minSiblingWeight - MIN_TILING_WEIGHT) * CGFloat(siblingCount)
-                    if lowerBound > upperBound { continue } // impossible clamp; happens only when weights are already < MIN
+                    let siblings = parent.children[startIndex ..< pastTheEndIndex]
+                    // Per-node bounds, then take the most restrictive across all
+                    // ancestors / siblings. Each ancestor contributes
+                    //   diff >= floor(ancestor) - ancestor.weight
+                    // Each sibling contributes
+                    //   diff <= (sibling.weight - floor(sibling)) * siblingCount
+                    let lowerBound = ancestors
+                        .map { $0.effectiveMinWeight(orientation) - $0.getWeightBeforeResize(orientation) }
+                        .max() ?? -CGFloat.greatestFiniteMagnitude
+                    let upperBound = siblings
+                        .map { ($0.getWeightBeforeResize(orientation) - $0.effectiveMinWeight(orientation)) * CGFloat(siblingCount) }
+                        .min() ?? CGFloat.greatestFiniteMagnitude
+                    if lowerBound > upperBound { continue } // impossible clamp; happens only when weights are already below their floor
                     let clampedDiff = max(lowerBound, min(upperBound, diff))
                     if abs(clampedDiff) < .ulpOfOne { continue }
 

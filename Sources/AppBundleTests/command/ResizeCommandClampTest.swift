@@ -17,6 +17,12 @@ import XCTest
 final class ResizeCommandClampTest: XCTestCase {
     override func setUp() async throws { setUpWorkspacesForTests() }
 
+    override func tearDown() async throws {
+        // Clear any per-app observed content min set by individual tests so
+        // it does not leak across the suite (TestApp.shared is a singleton).
+        TestApp.shared.observedContentMinSize = nil
+    }
+
     // MARK: - Helpers
 
     /// Build a flat tiling tree of `count` windows under the workspace root.
@@ -204,5 +210,61 @@ final class ResizeCommandClampTest: XCTestCase {
         // The outer window is on a perpendicular axis - the smart-resize on V
         // must not have touched its H weight.
         XCTAssertEqual(outerWindow.getWeight(root.orientation), 500, accuracy: 0.0001)
+    }
+
+    // MARK: - Per-app content min
+
+    /// When the focused window's app has an observed content minimum larger
+    /// than `MIN_TILING_WEIGHT`, the clamp respects the per-app floor for
+    /// every node, not just the global default. Reproduces the Safari /
+    /// Chrome scenario: dragging a divider that would shrink a sibling below
+    /// its content min produces visible overlap on origin/main; with the
+    /// per-app clamp every sibling stays >= the app's observed minimum.
+    func testClamp_perAppContentMin_isRespectedAcrossSiblings() async throws {
+        let (workspace, windows) = buildFlatTree(3)
+        seedWeights(workspace.rootTilingContainer, to: 500)
+        // Simulate a Safari-class app that refuses to shrink below 480 px on
+        // the horizontal axis. All TestWindow instances share TestApp.shared
+        // so every sibling inherits this floor.
+        TestApp.shared.observedContentMinSize = CGSize(width: 480, height: 480)
+        XCTAssertTrue(windows[2].focusWindow())
+
+        // Each sibling has only 20 px of slack above the 480 floor; a delta
+        // of 1000 must clamp so no sibling drops below 480.
+        try await runResize(.smart, .add(1000))
+
+        let root = workspace.rootTilingContainer
+        for child in root.children {
+            XCTAssertGreaterThanOrEqual(
+                child.getWeight(root.orientation),
+                480,
+                "Per-app content min (480) must be the effective floor, not MIN_TILING_WEIGHT (\(MIN_TILING_WEIGHT))",
+            )
+        }
+    }
+
+    /// When the floor would cross the current weight (siblings already below
+    /// their content min), the resize should be a clean no-op rather than
+    /// pick one constraint and violate the other - same behaviour the
+    /// MIN_TILING_WEIGHT version has, just with a higher floor.
+    func testClamp_perAppContentMin_unsatisfiableConstraints_isNoOp() async throws {
+        let (workspace, windows) = buildFlatTree(3)
+        seedWeights(workspace.rootTilingContainer, to: 200) // below the 480 floor
+        TestApp.shared.observedContentMinSize = CGSize(width: 480, height: 480)
+        XCTAssertTrue(windows[2].focusWindow())
+
+        let root = workspace.rootTilingContainer
+        let beforeWeights = root.children.map { ($0, $0.getWeight(root.orientation)) }
+
+        try await runResize(.smart, .add(50))
+
+        for (node, weight) in beforeWeights {
+            XCTAssertEqual(
+                node.getWeight(root.orientation),
+                weight,
+                accuracy: 0.0001,
+                "Resize must be a no-op when bounds are unsatisfiable under the per-app floor",
+            )
+        }
     }
 }

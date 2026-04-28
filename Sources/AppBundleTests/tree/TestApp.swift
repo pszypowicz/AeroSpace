@@ -1,4 +1,5 @@
 @testable import AppBundle
+import AppKit
 import Common
 
 final class TestApp: AbstractApp {
@@ -7,6 +8,7 @@ final class TestApp: AbstractApp {
     let name: String?
     let execPath: String? = nil
     let bundlePath: String? = nil
+    @MainActor var observedContentMinSize: CGSize? = nil
     @MainActor
     static let shared = TestApp()
 
