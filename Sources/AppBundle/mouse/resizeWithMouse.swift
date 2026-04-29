@@ -77,27 +77,27 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    guard case let .dragging(manipulatedId) = resizeMouseState else { return }
-    // Transition .dragging -> .postRelease atomically before any await
-    // below. The reconcile that follows has many `await window.getAxRect()`
-    // calls; while we're suspended on those, AX KAXResizedNotification
-    // events arrive at resizedObs and were being misinterpreted as a new
-    // user drag. With the state in `.postRelease`, the next call into
-    // resizedObs sees `shouldSuppressAxResize` and bails into a refresh
-    // instead of running resize math against post-mouseup rects.
-    // 500 ms covers reconcile + post-reconcile refresh; legitimate user
-    // re-drags within that window get debounced (acceptable).
+    // Snapshot prior state BEFORE we transition. If the prior state was
+    // .dragging we have a known window to reconcile around. If it wasn't
+    // (the inner Task hadn't yet committed to .dragging because it was
+    // still suspended in `await window.getAxRect()` when the user
+    // released) we still need the gate + cancellation to fire so the
+    // in-flight Task throws at its next await rather than resuming and
+    // running resize math against post-release cursor positions.
+    let priorState = resizeMouseState
+    // ALWAYS run these. They're correct in both .idle and .dragging
+    // priors and they close the race where a fast release happens
+    // before the inner Task transitions state.
     resizeMouseState = .postRelease(until: Date().addingTimeInterval(0.5))
     currentlyManipulatedWithMouseWindowId = nil
-    // Cancel any in-flight resize-with-mouse task too. The state-machine
-    // suppression catches NEW Tasks dispatched into resizedObs, but a
-    // previously-dispatched inner Task that's currently suspended on an
-    // await (getAxRect, dumpWorkspaceState) would otherwise resume and run
-    // mouse-tick math against post-release rects. Cancellation forces the
-    // next `try await` inside resizeWithMouse to throw CancellationError.
     resizeWithMouseTask?.cancel()
     resizeWithMouseTask = nil
-    debugLog("quiet-period", "until=+500ms (state .postRelease, in-flight task cancelled)")
+    debugLog("quiet-period", "until=+500ms prior=\(priorState) (state .postRelease, in-flight task cancelled)")
+
+    // Reconcile only if there was a known dragged window. Without one
+    // we have nothing to reconcile around - the gate+cancel above is
+    // sufficient cleanup.
+    guard case let .dragging(manipulatedId) = priorState else { return }
     for workspace in Workspace.all {
         workspace.resetResizeWeightBeforeResizeRecursive()
     }
