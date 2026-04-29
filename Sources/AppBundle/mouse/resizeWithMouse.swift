@@ -41,7 +41,6 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         // Pre-await suppression: `.postRelease` from a recent lmb-up.
         if resizeMouseState.shouldSuppressAxResize {
-            debugLog("quiet-period-hit", "wid=\(windowId.map { String($0) } ?? "?") pre-await")
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
         }
@@ -55,16 +54,13 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
         // separate because button state is an external input, not part of
         // the state machine.
         if resizeMouseState.shouldSuppressAxResize {
-            debugLog("quiet-period-hit", "wid=\(windowId) post-await")
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
         }
         if NSEvent.pressedMouseButtons != 1 {
-            debugLog("quiet-period-hit", "wid=\(windowId) post-await reason=button-released")
             scheduleCancellableCompleteRefreshSession(.ax(notif))
             return
         }
-        debugLog("ax-resize-passed-gate", "wid=\(windowId)")
         resizeWithMouseTask?.cancel()
         resizeWithMouseTask = Task {
             try checkCancellation()
@@ -92,7 +88,6 @@ func resetManipulatedWithMouseIfPossible() async throws {
     currentlyManipulatedWithMouseWindowId = nil
     resizeWithMouseTask?.cancel()
     resizeWithMouseTask = nil
-    debugLog("quiet-period", "until=+500ms prior=\(priorState) (state .postRelease, in-flight task cancelled)")
 
     // Reconcile only if there was a known dragged window. Without one
     // we have nothing to reconcile around - the gate+cancel above is
@@ -115,13 +110,6 @@ func resetManipulatedWithMouseIfPossible() async throws {
     // state. Without this, alternating-direction drags compound their
     // errors and 'click another window to fix it' was the only recovery.
     if let window = Window.get(byId: manipulatedId), let workspace = window.nodeWorkspace {
-        // [DEBUG] Mouse-up: cursor at release + workspace state BEFORE reconcile
-        // (so we can see what reality looked like when the user let go),
-        // then run the reconcile, then a second snapshot to confirm what
-        // weights got written.
-        let cursor = NSEvent.mouseLocation
-        debugLog("mouse-up", "win=\(window.windowId) app=\(window.app.name ?? "?") cursor=(\(Int(cursor.x.rounded())),\(Int(cursor.y.rounded())))")
-        await dumpWorkspaceState(workspace, tag: "mouse-up-pre-reconcile")
         // Pass the manipulated window's id so the reconcile knows to trust
         // its actual rect even if it differs from lastApplied. For other
         // windows, a divergence indicates app refusal and we skip - but for
@@ -129,7 +117,6 @@ func resetManipulatedWithMouseIfPossible() async throws {
         // lastApplied is stale (the layout pass skips setAxFrame for the
         // currently-manipulated window).
         try await reconcileWeightsFromAxRects(workspace, draggedWindowId: manipulatedId)
-        await dumpWorkspaceState(workspace, tag: "mouse-up-post-reconcile")
     }
 
     scheduleCancellableCompleteRefreshSession(
@@ -193,16 +180,7 @@ private func reconcileWeightsFromAxRects(_ workspace: Workspace, draggedWindowId
                 let drift = lastApplied.map { abs(dim - $0) } ?? 0
                 let isDragged = subtreeContainsDraggedWindow(child)
                 let isRefusal = drift > 5 && !isDragged
-                if isRefusal {
-                    let nodeDesc = (child as? Window).map { "win=\($0.windowId)" }
-                        ?? "container(\((child as? TilingContainer)?.layout.rawValue ?? "?"))"
-                    debugLog("reconcile-skip", "node=\(nodeDesc) reason=refusal actualDim=\(Int(dim.rounded())) lastApplied=\(Int((lastApplied ?? 0).rounded()))")
-                } else {
-                    if isDragged && drift > 5 {
-                        let nodeDesc = (child as? Window).map { "win=\($0.windowId)" }
-                            ?? "container(\((child as? TilingContainer)?.layout.rawValue ?? "?"))"
-                        debugLog("reconcile-accept", "node=\(nodeDesc) reason=user-drag actualDim=\(Int(dim.rounded())) lastApplied=\(Int((lastApplied ?? 0).rounded()))")
-                    }
+                if !isRefusal {
                     child.setWeight(orientation, dim)
                 }
             }
@@ -212,18 +190,6 @@ private func reconcileWeightsFromAxRects(_ workspace: Workspace, draggedWindowId
         }
     }
     try await recurse(workspace.rootTilingContainer)
-    // [DEBUG] Detect per-window refusals - apps whose actual rect exceeds
-    // what the layout pass last requested. These are the smoking-gun
-    // candidates for "Safari refuses to shrink past 480 px".
-    for window in workspace.allLeafWindowsRecursive {
-        guard let actual = try await window.getAxRect() else { continue }
-        guard let requested = window.lastAppliedLayoutPhysicalRect else { continue }
-        let widthDelta = actual.width - requested.width
-        let heightDelta = actual.height - requested.height
-        if abs(widthDelta) > 1 || abs(heightDelta) > 1 {
-            debugLog("refusal", "win=\(window.windowId) app=\(window.app.name ?? "?") requested=\(formatRect(requested)) actual=\(formatRect(actual)) delta=(w=\(Int(widthDelta.rounded())),h=\(Int(heightDelta.rounded())))")
-        }
-    }
 }
 
 private let adaptiveWeightBeforeResizeWithMouseKey = TreeNodeUserDataKey<CGFloat>(key: "adaptiveWeightBeforeResizeWithMouseKey")
@@ -257,23 +223,7 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
             // global so `layoutRecursive.swift:30` and `moveWithMouse.swift`
             // continue to see consistent values.
             currentlyManipulatedWithMouseWindowId = window.windowId
-            // [DEBUG] Mouse-down: detected when this is the first tick of a drag
-            // session for this window. Snapshot cursor + initial rect + which
-            // edge(s) the user grabbed, then dump the full workspace state so
-            // we can diff against the post-release dump on mouse-up.
-            // NSEvent.mouseLocation is in screen coordinates with origin at
-            // bottom-left; AX rects use top-left origin.
-            let cursor = NSEvent.mouseLocation
-            if isFirstTickOfDrag {
-                let edgeTolerance: CGFloat = 8
-                var edges: [String] = []
-                if abs(cursor.x - rect.minX) <= edgeTolerance { edges.append("left") }
-                if abs(cursor.x - rect.maxX) <= edgeTolerance { edges.append("right") }
-                debugLog("mouse-down", "win=\(window.windowId) app=\(window.app.name ?? "?") cursor=(\(Int(cursor.x.rounded())),\(Int(cursor.y.rounded()))) rect=\(formatRect(rect)) edges=\(edges.isEmpty ? "interior" : edges.joined(separator: "+"))")
-                if let workspace = window.nodeWorkspace {
-                    await dumpWorkspaceState(workspace, tag: "mouse-down")
-                }
-            }
+            _ = isFirstTickOfDrag // currently unused outside debug; kept for symmetry with the state transition above.
             let (lParent, lOwnIndex) = window.closestParent(hasChildrenInDirection: .left, withLayout: .tiles) ?? (nil, nil)
             let (dParent, dOwnIndex) = window.closestParent(hasChildrenInDirection: .down, withLayout: .tiles) ?? (nil, nil)
             let (uParent, uOwnIndex) = window.closestParent(hasChildrenInDirection: .up, withLayout: .tiles) ?? (nil, nil)
@@ -284,8 +234,7 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                 (lastAppliedLayoutRect.minY - rect.minY, uParent, 0,                        uOwnIndex),               // Vertical, to the up of the window
                 (rect.maxX - lastAppliedLayoutRect.maxX, rParent, rOwnIndex.map { $0 + 1 }, rParent?.children.count), // Horizontal, to the right of the window
             ]
-            let directionNames = ["left", "down", "up", "right"]
-            for (i, (diff, parent, startIndex, pastTheEndIndex)) in table.enumerated() {
+            for (diff, parent, startIndex, pastTheEndIndex) in table {
                 if let parent, let startIndex, let pastTheEndIndex, pastTheEndIndex - startIndex > 0 && abs(diff) > 5 { // 5 pixels should be enough to fight with accumulated floating precision error
                     let orientation = parent.orientation
                     let siblingCount = pastTheEndIndex - startIndex
@@ -316,30 +265,16 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
 
                     let siblingDiff = clampedDiff.div(siblingCount).orDie()
 
-                    let ancestorWeightsBefore = Array(ancestors).map { $0.getWeightBeforeResize(orientation) }
-                    let siblingWeightsBefore = parent.children[startIndex ..< pastTheEndIndex]
-                        .map { $0.getWeightBeforeResize(orientation) }
-
                     ancestors.forEach { $0.setWeight(orientation, $0.getWeightBeforeResize(orientation) + clampedDiff) }
                     for sibling in parent.children[startIndex ..< pastTheEndIndex] {
                         sibling.setWeight(orientation, sibling.getWeightBeforeResize(orientation) - siblingDiff)
                     }
-
-                    // [DEBUG] Per-direction tick - one line per direction the
-                    // drag actually moved the dragged window's edge along. Tells
-                    // us the math (diff, clamp bounds, clampedDiff), the ancestor
-                    // and sibling weights before+after, and the cursor at this
-                    // tick so we can correlate cursor motion to weight reshape.
-                    let ancestorWeightsAfter = Array(ancestors).map { $0.getWeight(orientation) }
-                    let siblingWeightsAfter = parent.children[startIndex ..< pastTheEndIndex]
-                        .map { $0.getWeight(orientation) }
-                    debugLog("mouse-tick", "win=\(window.windowId) dir=\(directionNames[i]) diff=\(diff.rounded()) clampedDiff=\(clampedDiff.rounded()) lower=\(lowerBound.rounded()) upper=\(upperBound.rounded()) cursor=(\(Int(cursor.x.rounded())),\(Int(cursor.y.rounded()))) parent=\(parent.layout)(\(orientation),\(siblingCount)c) ancestors=\(ancestorWeightsBefore.map { Int($0.rounded()) })->\(ancestorWeightsAfter.map { Int($0.rounded()) }) siblings=\(siblingWeightsBefore.map { Int($0.rounded()) })->\(siblingWeightsAfter.map { Int($0.rounded()) })")
                 }
             }
             // The state-machine transition + currentlyManipulatedWithMouseWindowId
-            // mirror happen at the top of this case (line ~250). The trailing
-            // write that used to live here is redundant with the early claim
-            // and has been removed.
+            // mirror happen at the top of this case. The trailing write that
+            // lived here in the original code is redundant with the early
+            // claim and has been removed.
     }
 }
 

@@ -26,7 +26,6 @@ import Foundation
         }
 
         checkAccessibilityPermissions()
-        installMouseDebugMonitor() // [DEBUG] mouse-event trace, local-only
         startUnixSocketServer()
         GlobalObserver.initObserver()
         Workspace.garbageCollectUnusedWorkspaces() // init workspaces
