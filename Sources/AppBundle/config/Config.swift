@@ -46,6 +46,14 @@ struct Config: ConvenienceMutable {
     var automaticallyUnhideMacosHiddenApps: Bool = false
     var accordionPadding: Int = 30
     var enableNormalizationOppositeOrientationForNestedContainers: Bool = true
+
+    func isNormalizationEnabledGlobally(_ kind: NormalizationKind) -> Bool {
+        switch kind {
+            case .flattenContainers: enableNormalizationFlattenContainers
+            case .oppositeOrientationForNestedContainers: enableNormalizationOppositeOrientationForNestedContainers
+        }
+    }
+
     var persistentWorkspaces: OrderedSet<String> = []
     var execOnWorkspaceChange: [String] = [] // todo deprecate
     var keyMapping = KeyMapping()
