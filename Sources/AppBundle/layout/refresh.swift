@@ -45,6 +45,11 @@ func runHeavyCompleteRefreshSession(
             updateTrayText()
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
+            // The first updateFocusCache call runs before normalizeLayoutReason, so it can't take
+            // focus for a window that is at that point still parked in macosMinimizedWindowsContainer.
+            // Retry now that the window is re-homed. No-op if the first attempt succeeded
+            updateFocusCache(nativeFocused)
+            await checkOnFocusChangedCallbacks_nonCancellable()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
     }
