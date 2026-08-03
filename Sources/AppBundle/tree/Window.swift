@@ -8,6 +8,11 @@ open class Window: TreeNode, Hashable {
     var isFullscreen: Bool = false
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
+    /// The workspace the window belonged to before it was parked in macosMinimizedWindowsContainer.
+    /// The container is global (unlike the per-workspace fullscreen/hidden-apps containers), so
+    /// without this record the workspace identity is lost and the window can't be restored to where
+    /// it came from
+    var workspaceNameBeforeMinimize: String? = nil
 
     @MainActor
     init(id: UInt32, _ app: any AbstractApp, lastFloatingSize: CGSize?, parent: NonLeafTreeNodeObject, adaptiveWeight: CGFloat, index: Int) {
