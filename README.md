@@ -12,7 +12,11 @@ This is a personal fork of [nikitabobko/AeroSpace](https://github.com/nikitabobk
 - **Per-workspace normalization overrides** via the `enable-normalization` command, covering the stock normalizers and `bsp-shape` (#12)
 - **Unminimize focus fix** - a window restored from the Dock takes AeroSpace's focus and returns to the workspace it was minimized from ([upstream issue 1500](https://github.com/nikitabobko/AeroSpace/issues/1500))
 
-This fork exists to use these changes daily and to find problems, issues, and performance regressions through real use. The end goal is to get everything merged upstream so nothing needs to be maintained as a fork. The per-workspace normalization overrides are already proposed upstream in [PR 2190](https://github.com/nikitabobko/AeroSpace/pull/2190).
+This fork exists to use these changes daily and to find problems, issues, and performance regressions through real use. The end goal is to get everything merged upstream so nothing needs to be maintained as a fork.
+
+Upstream PRs:
+
+- [enable-normalization command: per-workspace normalization overrides](https://github.com/nikitabobko/AeroSpace/pull/2190) - open
 
 Branches:
 
