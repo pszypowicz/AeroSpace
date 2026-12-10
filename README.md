@@ -20,7 +20,7 @@ Upstream PRs:
 
 Branches:
 
-- `main` mirrors the upstream release tag the fork is anchored on (currently `v0.21.3-Beta`)
+- `main` mirrors the upstream release tag the fork is anchored on (currently `v0.22.0-Beta`)
 - `feat/*` and `fix/*` are component branches cut from that tag, one reviewable change each (#9, #12)
 - `personal/integration` (the default branch) composes the components and is the source of releases
 
