@@ -28,7 +28,7 @@ import Common
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
-            !config.automaticallyUnhideMacosHiddenApps && window.macAppUnsafe.nsApp.isHidden
+            !config.automaticallyUnhideMacosHiddenApps && (window.app as? MacApp)?.nsApp.isHidden == true
         switch window.layoutReason {
             case .standard:
                 guard let parent = window.windowParentCases else { continue }
@@ -37,6 +37,11 @@ import Common
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
                     case isMacosMinimized:
+                        // nodeWorkspace is nil when the window is already parked (e.g. minimized via
+                        // macos-native-minimize command). Keep the previously recorded workspace then
+                        if let nodeWorkspace = window.nodeWorkspace {
+                            window.workspaceNameBeforeMinimize = nodeWorkspace.name
+                        }
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
                     case isMacosWindowOfHiddenApp:
@@ -46,7 +51,12 @@ import Common
                 }
             case .macos(let prevParentKind):
                 if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
-                    try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: workspace, .cancellable)
+                    // Windows coming back from the global minimized container return to the workspace
+                    // they were minimized from, not to the currently focused workspace
+                    let targetWorkspace = window.parent === macosMinimizedWindowsContainer
+                        ? window.workspaceNameBeforeMinimize.map { Workspace.get(byName: $0) } ?? workspace
+                        : workspace
+                    try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: targetWorkspace, .cancellable)
                 }
         }
     }
@@ -72,5 +82,8 @@ import Common
     }
     if case .timeout = relayoutResult {
         window.layoutReason = .macos(prevParentKind: prevParentKind)
+    } else {
+        // Keep the origin workspace on timeout: the exit is retried on the next refresh
+        window.workspaceNameBeforeMinimize = nil
     }
 }
