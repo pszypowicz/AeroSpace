@@ -16,10 +16,21 @@ struct MacosNativeMinimizeCommand: Command {
         guard let newState: Bool = try? await !window.isMacosMinimized(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
         window.asMacWindow().setNativeMinimized(newState)
         if newState { // minimize
-            window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            parkMinimizedWindow(window)
             return .succ
         } else { // unminimize
             return .fail(io.err("The command is uncapable of unminimizing windows yet. Sorry")) // dead code. should never be possible, see the comment above
         }
     }
+}
+
+// Internal for tests
+@MainActor
+func parkMinimizedWindow(_ window: Window) {
+    // nodeWorkspace is nil when another run of this command parked the window while this run
+    // awaited isMacosMinimized. Keep the previously recorded workspace then
+    if let name = window.nodeWorkspace?.name {
+        window.workspaceNameBeforeMinimize = name
+    }
+    window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
 }
