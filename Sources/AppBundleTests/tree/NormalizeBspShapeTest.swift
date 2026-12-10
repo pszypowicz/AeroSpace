@@ -446,4 +446,36 @@ struct NormalizeBspShapeTest {
             ]),
         )
     }
+
+    /// Folding an unfocused subtree must not make it the most recent branch of
+    /// the workspace: layout keeps a window fullscreen only while it is the most
+    /// recent window of the root container.
+    @Test func testBspShape_foldInUnfocusedSubtree_keepsMostRecentWindow() {
+        config.enableNormalizationBspShape = true
+        let workspace = Workspace.get(byName: name)
+        var focused: TestWindow!
+        workspace.rootTilingContainer.apply {
+            focused = TestWindow.new(id: 1, parent: $0)
+            TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
+                TestWindow.new(id: 2, parent: $0)
+                TestWindow.new(id: 3, parent: $0)
+                TestWindow.new(id: 4, parent: $0)
+            }
+        }
+        focused.markAsMostRecentChild()
+
+        workspace.normalizeContainers()
+
+        assertEquals(
+            workspace.rootTilingContainer.layoutDescription,
+            .h_tiles([
+                .window(1),
+                .v_tiles([
+                    .window(2),
+                    .h_tiles([.window(3), .window(4)]),
+                ]),
+            ]),
+        )
+        assertTrue(workspace.rootTilingContainer.mostRecentWindowRecursive === focused)
+    }
 }
