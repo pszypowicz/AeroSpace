@@ -6,6 +6,11 @@ import Common
 final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
     let name: String
     nonisolated private let nameLogicalSegments: StringLogicalSegments
+    /// Per-workspace overrides for normalization flags. Empty by default; absent
+    /// kinds fall through to the global config value. Lives as long as the
+    /// workspace itself: `garbageCollectUnusedWorkspaces` destroys the override
+    /// together with the workspace. Not persisted across restarts.
+    var normalizationOverride: [NormalizationKind: Bool] = [:]
 
     @MainActor private init(_ name: String) {
         self.name = name
@@ -59,17 +64,20 @@ final class Workspace: TreeNode, NonLeafTreeNodeObject, Hashable, Comparable {
         }
     }
 
+    /// True when garbageCollectUnusedWorkspaces would destroy this workspace.
+    @MainActor
+    var isDoomedToGarbageCollection: Bool {
+        !config.persistentWorkspaces.contains(name) &&
+            isEffectivelyEmpty &&
+            !isVisible &&
+            name != globalFocus.workspace.name
+    }
+
     @MainActor static func garbageCollectUnusedWorkspaces() {
         for name in config.persistentWorkspaces {
             _ = get(byName: name) // Make sure that all persistent workspaces are "cached"
         }
-        let focus = globalFocus
-        let garbage = workspaceNameToWorkspace.values.filter { workspace in
-            !config.persistentWorkspaces.contains(workspace.name) &&
-                workspace.isEffectivelyEmpty &&
-                !workspace.isVisible &&
-                workspace.name != focus.workspace.name
-        }
+        let garbage = workspaceNameToWorkspace.values.filter { $0.isDoomedToGarbageCollection }
         for workspace in garbage {
             workspaceNameToWorkspace.removeValue(forKey: workspace.name)
             workspace.unbindFromParent()
