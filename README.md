@@ -1,8 +1,38 @@
-# AeroSpace Beta [![Build](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml)
+# AeroSpace Beta (BSP fork) [![Build](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml)
 
 <img src="./resources/Assets.xcassets/AppIcon.appiconset/icon.png" width="40%" align="right">
 
 AeroSpace is an i3-like tiling window manager for macOS
+
+## About this fork
+
+This is a personal fork of [nikitabobko/AeroSpace](https://github.com/nikitabobko/AeroSpace), announced in [upstream discussion 2076](https://github.com/nikitabobko/AeroSpace/discussions/2076). On top of stock AeroSpace it carries:
+
+- **BSP-shape normalization** (`enable-normalization-bsp-shape`) - an opt-in normalizer that folds tiling containers with more than two children into a BSP / Fibonacci layout (#9)
+- **Per-workspace normalization overrides** via the `enable-normalization` command, covering the stock normalizers and `bsp-shape` (#12)
+- **Unminimize focus fix** - a window restored from the Dock takes AeroSpace's focus and returns to the workspace it was minimized from ([upstream issue 1500](https://github.com/nikitabobko/AeroSpace/issues/1500))
+
+This fork exists to use these changes daily and to find problems, issues, and performance regressions through real use. The end goal is to get everything merged upstream so nothing needs to be maintained as a fork.
+
+Upstream PRs:
+
+- [enable-normalization command: per-workspace normalization overrides](https://github.com/nikitabobko/AeroSpace/pull/2190) - open
+
+Branches:
+
+- `main` mirrors the upstream release tag the fork is anchored on (currently `v0.22.0-Beta`)
+- `feat/*` and `fix/*` are component branches cut from that tag, one reviewable change each (#9, #12)
+- `personal/integration` (the default branch) composes the components and is the source of releases
+
+Releases are tagged `v<anchor>-bsp.<N>` and published [on this repo](https://github.com/pszypowicz/AeroSpace/releases). At each new upstream release the component branches are re-established on the new tag and the integration branch is rebuilt, so the fork stays a thin layer over upstream. The release artifacts are signed with a Developer ID certificate, notarized, and stapled.
+
+Install via the fork's Homebrew tap:
+
+```
+brew install --cask pszypowicz/tap/aerospace-bsp
+```
+
+Everything below this section is upstream's README.
 
 Videos:
 - [YouTube 91 sec Demo](https://www.youtube.com/watch?v=UOl7ErqWbrk)
@@ -29,7 +59,7 @@ Docs:
 Install via [Homebrew](https://brew.sh/) to get autoupdates (Preferred)
 
 ```
-brew install --cask nikitabobko/tap/aerospace
+brew install --cask pszypowicz/tap/aerospace-bsp
 ```
 
 In multi-monitor setup please make sure that monitors [are properly arranged](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement).
@@ -37,19 +67,8 @@ In multi-monitor setup please make sure that monitors [are properly arranged](ht
 Other installation options: https://nikitabobko.github.io/AeroSpace/guide#installation
 
 > [!NOTE]
-> By using AeroSpace, you acknowledge that it's not [notarized](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution).
->
-> Notarization is a "security" feature by Apple.
-> You send binaries to Apple, and they either approve them or not.
-> In reality, notarization is about building binaries the way Apple likes it.
->
-> I don't have anything against notarization as a concept.
-> I specifically don't like the way Apple does notarization.
-> I don't have time to deal with Apple.
->
-> [Homebrew installation script](https://github.com/nikitabobko/homebrew-tap/blob/main/Casks/aerospace.rb) is configured to
-> automatically delete `com.apple.quarantine` attribute, that's why the app should work out of the box, without any warnings that
-> "Apple cannot check AeroSpace for malicious software"
+> This fork's release artifacts are signed with a Developer ID certificate, [notarized](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution), and stapled.
+> Gatekeeper accepts them without quarantine workarounds, and macOS permission grants (such as Accessibility) persist across upgrades because the signing identity is stable.
 
 ## Community, discussions, issues
 
