@@ -1,8 +1,26 @@
-# AeroSpace Beta [![Build](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml)
+# AeroSpace Beta (BSP fork) [![Build](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/nikitabobko/AeroSpace/actions/workflows/build.yml)
 
 <img src="./resources/Assets.xcassets/AppIcon.appiconset/icon.png" width="40%" align="right">
 
 AeroSpace is an i3-like tiling window manager for macOS
+
+## About this fork
+
+This is a personal fork of [nikitabobko/AeroSpace](https://github.com/nikitabobko/AeroSpace), announced in [upstream discussion 2076](https://github.com/nikitabobko/AeroSpace/discussions/2076). It adds three changes to stock AeroSpace:
+
+- BSP-shape normalization (`enable-normalization-bsp-shape`), an opt-in normalizer that folds tiling containers with more than two children into a BSP / Fibonacci layout. The [BSP mode guide](docs/bsp-mode.adoc) explains how to set it up.
+- A fix for [upstream issue 1500](https://github.com/nikitabobko/AeroSpace/issues/1500). A window restored from the Dock takes AeroSpace's focus and returns to the workspace it was minimized from.
+- A way back from native fullscreen. When you are on one of workspace N's macOS native fullscreen windows, `workspace N` returns focus to N's tiled windows. Stock AeroSpace treats that command as a no-op.
+
+The fork is rebased onto each new upstream release tag and published as `v<upstream>-bsp.<N>` [on this repo](https://github.com/pszypowicz/AeroSpace/releases). Release builds are signed with a Developer ID certificate, notarized, and stapled.
+
+Install via the fork's Homebrew tap:
+
+```
+brew install --cask pszypowicz/tap/aerospace-bsp
+```
+
+Everything below this section is upstream's README.
 
 Videos:
 - [YouTube 91 sec Demo](https://www.youtube.com/watch?v=UOl7ErqWbrk)
@@ -29,7 +47,7 @@ Docs:
 Install via [Homebrew](https://brew.sh/) to get autoupdates (Preferred)
 
 ```
-brew install --cask nikitabobko/tap/aerospace
+brew install --cask pszypowicz/tap/aerospace-bsp
 ```
 
 In multi-monitor setup please make sure that monitors [are properly arranged](https://nikitabobko.github.io/AeroSpace/guide#proper-monitor-arrangement).
@@ -37,19 +55,8 @@ In multi-monitor setup please make sure that monitors [are properly arranged](ht
 Other installation options: https://nikitabobko.github.io/AeroSpace/guide#installation
 
 > [!NOTE]
-> By using AeroSpace, you acknowledge that it's not [notarized](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution).
->
-> Notarization is a "security" feature by Apple.
-> You send binaries to Apple, and they either approve them or not.
-> In reality, notarization is about building binaries the way Apple likes it.
->
-> I don't have anything against notarization as a concept.
-> I specifically don't like the way Apple does notarization.
-> I don't have time to deal with Apple.
->
-> [Homebrew installation script](https://github.com/nikitabobko/homebrew-tap/blob/main/Casks/aerospace.rb) is configured to
-> automatically delete `com.apple.quarantine` attribute, that's why the app should work out of the box, without any warnings that
-> "Apple cannot check AeroSpace for malicious software"
+> This fork's release artifacts are signed with a Developer ID certificate, [notarized](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution), and stapled.
+> Gatekeeper accepts them without quarantine workarounds, and macOS permission grants (such as Accessibility) persist across upgrades because the signing identity is stable.
 
 ## Community, discussions, issues
 
