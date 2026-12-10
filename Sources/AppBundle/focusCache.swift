@@ -12,11 +12,10 @@ import Common
     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
         // focusWindow fails for windows that are not part of any workspace, e.g. windows that are
         // still parked in macosMinimizedWindowsContainer right after deminiaturization (the native
-        // focus change is observed before normalizeLayoutReason re-homes the window). Don't advance
-        // the cache on failure, so the sync is retried instead of silently keeping the stale focus
-        if nativeFocused?.focusWindow() != false {
-            lastKnownNativeFocusedWindowId = nativeFocused?.windowId
-        }
+        // focus change is observed before normalizeLayoutReason re-homes the window). Forget the
+        // cached id on failure, so the sync is retried, and a native focus that returns to the
+        // previously synced window is not mistaken for "no change"
+        lastKnownNativeFocusedWindowId = nativeFocused?.focusWindow() != false ? nativeFocused?.windowId : nil
     }
     (nativeFocused?.app as? MacApp)?.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
 }

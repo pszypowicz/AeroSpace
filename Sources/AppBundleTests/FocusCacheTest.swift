@@ -30,4 +30,20 @@ struct FocusCacheTest {
         updateFocusCache(window2)
         assertEquals(globalFocus.windowOrNil, window2)
     }
+
+    @Test func testFailedFocusSyncDoesNotSuppressReturnToPreviousWindow() {
+        updateFocusCache(nil) // Reset the cache state possibly left behind by other tests
+        let workspace = Workspace.get(byName: name)
+        check(workspace.focusWorkspace())
+        let window1 = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        let window2 = TestWindow.new(id: 2, parent: macosMinimizedWindowsContainer)
+        updateFocusCache(window1)
+        check(Workspace.get(byName: name + "-empty").focusWorkspace())
+
+        // Native focus visits the parked window2, then returns to window1 before window2 is
+        // re-homed. The failed attempt must not leave window1 cached as already synced
+        updateFocusCache(window2)
+        updateFocusCache(window1)
+        assertEquals(globalFocus.windowOrNil, window1)
+    }
 }
