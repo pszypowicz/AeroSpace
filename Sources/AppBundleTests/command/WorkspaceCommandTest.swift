@@ -66,6 +66,27 @@ struct WorkspaceCommandTest {
         assertEquals(globalFocus.workspace.name, "a")
     }
 
+    @Test func testDirect_alreadyFocusedOnNativeFullscreenWindow_returnsToTiling() async {
+        let workspace = Workspace.get(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        let fullscreen = TestWindow.new(id: 2, parent: workspace.macOsNativeFullscreenWindowsContainer)
+        assertTrue(fullscreen.focusWindow())
+
+        let result = await parseCommand("workspace --fail-if-noop a").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(result.exitCode.rawValue, 0)
+        assertEquals(globalFocus.windowOrNil, tiled)
+    }
+
+    @Test func testDirect_alreadyFocusedOnNativeFullscreenWindow_noTiling_isNoop() async {
+        let workspace = Workspace.get(byName: "a")
+        let fullscreen = TestWindow.new(id: 1, parent: workspace.macOsNativeFullscreenWindowsContainer)
+        assertTrue(fullscreen.focusWindow())
+
+        let result = await parseCommand("workspace --fail-if-noop a").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(result.exitCode.rawValue, 2)
+        assertEquals(globalFocus.windowOrNil, fullscreen)
+    }
+
     @Test func testAutoBackAndForth_alreadyFocused_focusesPrev() async {
         // Make "b" alive so it can be focused as the back-and-forth target.
         _ = Workspace.get(byName: "b")
