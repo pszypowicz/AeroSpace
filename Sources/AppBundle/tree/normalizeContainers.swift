@@ -49,7 +49,10 @@ extension TilingContainer {
     /// survive across new-window events.
     @MainActor func normalizeBspShape() {
         guard layout == .tiles else { return }
-        while true {
+        // A wrapper can only be bound to an alive container. The lifeStatus that
+        // unbindEmptyAndFlattenContainersRecursive computes can lag one refresh
+        // behind the tree, so a non-alive container is left for the next pass.
+        while lifeStatus == .alive {
             let inhabited = inhabitedChildren
             if inhabited.count <= 2 { break }
             // Top-2 inhabited MRU children, falling back to the first two

@@ -408,4 +408,42 @@ struct NormalizeBspShapeTest {
             ]),
         )
     }
+
+    /// A container whose lifeStatus is stale (not alive although it has more
+    /// than two inhabited children) is not folded in that pass, so no wrapper
+    /// is bound to a non-alive container. The next pass folds it.
+    @Test func testBspShape_staleNonAliveContainer_foldedOnNextPass() {
+        config.enableNormalizationBspShape = true
+        let workspace = Workspace.get(byName: name)
+        var x: TestWindow!
+        var y: TestWindow!
+        workspace.rootTilingContainer.apply {
+            TestWindow.new(id: 1, parent: $0)
+            TilingContainer.newVTiles(parent: $0, adaptiveWeight: 1).apply {
+                TestWindow.new(id: 2, parent: $0)
+                TilingContainer.newHTiles(parent: $0, adaptiveWeight: 1).apply { x = TestWindow.new(id: 3, parent: $0) }
+                TilingContainer.newHTiles(parent: $0, adaptiveWeight: 1).apply { y = TestWindow.new(id: 4, parent: $0) }
+            }
+        }
+        x.lifeStatus = .invisible
+        y.lifeStatus = .invisible
+        workspace.normalizeContainers()
+        x.lifeStatus = .alive
+        y.lifeStatus = .alive
+        config.enableNormalizationFlattenContainers = true
+
+        workspace.normalizeContainers()
+        workspace.normalizeContainers()
+
+        assertEquals(
+            workspace.rootTilingContainer.layoutDescription,
+            .h_tiles([
+                .window(1),
+                .v_tiles([
+                    .window(2),
+                    .h_tiles([.window(3), .window(4)]),
+                ]),
+            ]),
+        )
+    }
 }
