@@ -117,6 +117,31 @@ struct NormalizeBspShapeTest {
         )
     }
 
+    /// The accordion exemption covers the whole subtree: a 'tiles' container
+    /// nested inside an accordion is not folded either.
+    @Test func testBspShape_tilesBelowAccordion_skipped() {
+        config.enableNormalizationBspShape = true
+        let workspace = Workspace.get(byName: name)
+        let accordion = TilingContainer(
+            parent: workspace.rootTilingContainer,
+            adaptiveWeight: 1,
+            .v,
+            .accordion,
+            index: INDEX_BIND_LAST,
+        )
+        let tiles = TilingContainer(parent: accordion, adaptiveWeight: 1, .h, .tiles, index: INDEX_BIND_LAST)
+        TestWindow.new(id: 1, parent: tiles)
+        TestWindow.new(id: 2, parent: tiles)
+        TestWindow.new(id: 3, parent: tiles)
+
+        workspace.normalizeContainers()
+
+        assertEquals(
+            accordion.layoutDescription,
+            .v_accordion([.h_tiles([.window(1), .window(2), .window(3)])]),
+        )
+    }
+
     @Test func testBspShape_withFlattenEnabled_doesNotCollapseFreshWrapper() {
         config.enableNormalizationBspShape = true
         config.enableNormalizationFlattenContainers = true

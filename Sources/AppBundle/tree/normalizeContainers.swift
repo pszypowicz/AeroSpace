@@ -48,7 +48,8 @@ extension TilingContainer {
     /// other siblings keep their weights and the user's custom proportions
     /// survive across new-window events.
     @MainActor func normalizeBspShape() {
-        while layout == .tiles {
+        guard layout == .tiles else { return }
+        while true {
             let inhabited = inhabitedChildren
             if inhabited.count <= 2 { break }
             // Top-2 inhabited MRU children, falling back to the first two
