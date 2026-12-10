@@ -198,10 +198,23 @@ private func layoutWorkspaces() async throws {
         workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
         try await workspace.layoutWorkspace()
     }
+    try await hideInvisibleWorkspaces(monitorToOptimalHideCorner: monitorToOptimalHideCorner) { window, corner in
+        try await (window as! MacWindow).hideInCorner(corner) // todo as!
+    }
+}
+
+@MainActor
+func hideInvisibleWorkspaces(
+    monitorToOptimalHideCorner: [Point: OptimalHideCorner],
+    hide: (Window, OptimalHideCorner) async throws -> Void,
+) async throws {
     for workspace in Workspace.all where !workspace.isVisible {
-        let corner = monitorToOptimalHideCorner[workspace.workspaceMonitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
+        // While an earlier hide is suspended, another session can garbage-collect a workspace of
+        // this snapshot. A collected workspace is detached from its monitor and has no windows.
+        guard let monitor = workspace.nodeMonitorInfo else { continue }
+        let corner = monitorToOptimalHideCorner[monitor.rect.topLeftCorner] ?? .bottomRightCorner
         for window in workspace.allLeafWindowsRecursive {
-            try await (window as! MacWindow).hideInCorner(corner) // todo as!
+            try await hide(window, corner)
         }
     }
 }
