@@ -248,6 +248,31 @@ struct NormalizeBspShapeTest {
         assertEquals((wrapper?.mostRecentChild as? TestWindow)?.windowId, 3)
     }
 
+    /// The fold binds the pair in visual order, which must not change which of
+    /// the two is most recent: here the most recent window has the lower index.
+    @Test func testBspShape_foldKeepsPairRecency() {
+        config.enableNormalizationBspShape = true
+        let workspace = Workspace.get(byName: name)
+        let w1 = TestWindow.new(id: 1, parent: workspace.rootTilingContainer)
+        TestWindow.new(id: 2, parent: workspace.rootTilingContainer)
+        let w3 = TestWindow.new(id: 3, parent: workspace.rootTilingContainer)
+        // MRU = [w1, w3, w2]
+        w3.markAsMostRecentChild()
+        w1.markAsMostRecentChild()
+
+        workspace.normalizeContainers()
+
+        assertEquals(
+            workspace.rootTilingContainer.layoutDescription,
+            .h_tiles([
+                .v_tiles([.window(1), .window(3)]),
+                .window(2),
+            ]),
+        )
+        let wrapper = workspace.rootTilingContainer.children[0] as? TilingContainer
+        assertEquals((wrapper?.mostRecentChild as? TestWindow)?.windowId, 1)
+    }
+
     /// The wrapper inherits the previously-focused child's weight so the user's
     /// custom proportions for non-focused siblings survive a new-window event.
     /// Without this, opening a new window when the focused window is narrow

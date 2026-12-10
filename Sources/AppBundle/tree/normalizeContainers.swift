@@ -97,6 +97,9 @@ extension TilingContainer {
             )
             firstChild.bind(to: wrapper, adaptiveWeight: 1, index: 0)
             secondChild.bind(to: wrapper, adaptiveWeight: 1, index: 1)
+            // bind raises each child in the wrapper's MRU stack, so the binds in
+            // visual order leave secondChild on top. Restore the pre-fold recency.
+            mostRecent.markAsMostRecentChild()
             // Repair the alternation invariant inside the moved subtree:
             // recursively flip any descendant that now shares its parent's
             // orientation. The wrapper itself is correct by construction
