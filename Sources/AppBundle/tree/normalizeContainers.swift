@@ -13,6 +13,7 @@ extension Config {
         switch kind {
             case .flattenContainers: enableNormalizationFlattenContainers
             case .oppositeOrientationForNestedContainers: enableNormalizationOppositeOrientationForNestedContainers
+            case .bspShape: enableNormalizationBspShape
         }
     }
 }
@@ -27,7 +28,7 @@ extension Workspace {
         if isNormalizationEnabled(.oppositeOrientationForNestedContainers) {
             root.normalizeOppositeOrientationForNestedContainersRecursive(parentOrientation: nil)
         }
-        if config.enableNormalizationBspShape {
+        if isNormalizationEnabled(.bspShape) {
             // Every fold binds a wrapper, which raises it in the MRU stack of all of
             // its ancestors. Re-mark the window that was most recent before, so the
             // fold does not change which window layout treats as focused (for
