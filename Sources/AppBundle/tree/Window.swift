@@ -6,6 +6,9 @@ open class Window: TreeNode, Hashable {
     let app: any AbstractApp
     var lastFloatingSize: CGSize?
     var isFullscreen: Bool = false
+    /// The frame a floating window had before it went fullscreen, and the visible rect of the monitor it was on.
+    /// The window goes back to that frame when fullscreen ends
+    var floatingFrameBeforeFullscreen: (frame: Rect, monitorRect: Rect)? = nil
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
     var lifeStatus: WindowLifeStatus = .alive

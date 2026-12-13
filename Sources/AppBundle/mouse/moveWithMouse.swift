@@ -43,10 +43,23 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
 
 @MainActor
 private func moveFloatingWindow(_ window: Window) async throws {
+    window.endFloatingFullscreenForMouse()
     guard let targetWorkspace = try await window.getCenter(.cancellable)?.monitorApproximation.visibleWorkspace else { return }
     guard let parent = window.parent else { return }
     if targetWorkspace != parent {
         window.bindAsFloatingWindow(to: targetWorkspace)
+    }
+}
+
+extension Window {
+    /// A fullscreen floating window that the mouse moves or resizes leaves fullscreen. It keeps the frame that the
+    /// mouse gives it, so layout doesn't put the fullscreen frame back or restore the frame from before fullscreen
+    @MainActor
+    func endFloatingFullscreenForMouse() {
+        if isFullscreen {
+            isFullscreen = false
+            floatingFrameBeforeFullscreen = nil
+        }
     }
 }
 
