@@ -129,28 +129,37 @@ extension TilingContainer {
     @MainActor fileprivate func unbindEmptyAndFlattenContainersRecursive() {
         if isRootContainer { // Special logic for root node to keep it always bound
             if let child = children.singleOrNil() as? TilingContainer, config.enableNormalizationFlattenContainers {
+                // bind raises each moved node in every ancestor's MRU stack. Keep the
+                // child's order here and leave the ancestors' order (for example, a
+                // focused floating window in the workspace) as it was.
+                let childMru = Array(child._mruChildren)
+                let ancestorsMru = parents.map { ($0, Array($0._mruChildren)) }
                 child.unbindFromParent()
                 for grandChild in child.children {
                     let data = grandChild.unbindFromParent()
                     grandChild.bind(to: self, adaptiveWeight: data.adaptiveWeight, index: INDEX_BIND_LAST)
                 }
                 self.copyFrom(child)
+                _mruChildren.raise(childMru)
+                for (ancestor, mru) in ancestorsMru {
+                    ancestor._mruChildren.raise(mru)
+                }
             }
             for child in children {
                 (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
             }
             self.lifeStatus = .alive
         } else if let child = children.singleOrNil(), config.enableNormalizationFlattenContainers {
+            // The child takes this node's place in the parent's MRU stack. bind would
+            // also raise it in every ancestor's stack, so restore their order.
+            let ancestorsMru = parents.map { ($0, Array($0._mruChildren)) }
             child.unbindFromParent()
-            let mru = parent?.mostRecentChild
             let previousBinding = unbindFromParent() // Kill the current node
             child.bind(to: previousBinding.parent, adaptiveWeight: previousBinding.adaptiveWeight, index: previousBinding.index)
-            (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
-            if mru != self {
-                mru?.markAsMostRecentChild()
-            } else {
-                child.markAsMostRecentChild()
+            for (ancestor, mru) in ancestorsMru {
+                ancestor._mruChildren.raise(mru.map { $0 === self ? child : $0 })
             }
+            (child as? TilingContainer)?.unbindEmptyAndFlattenContainersRecursive()
         } else {
             var inhabitedChildrenCount = 0
             for child in children {
