@@ -97,9 +97,22 @@ extension Window {
 
             setAxFrame(Point(x: newX, y: newY), nil)
         }
-        if isFullscreen {
-            layoutFullscreen(context)
+        // Like tiled fullscreen, floating fullscreen lasts while the window is the most recent one
+        if isFullscreen && self == workspace.mostRecentWindowRecursive {
+            if floatingFrameBeforeFullscreen == nil, let windowRect, let currentMonitor {
+                floatingFrameBeforeFullscreen = (windowRect, currentMonitor.visibleRect)
+            }
+            // Without a known frame there is nothing to go back to. Retry on the next layout
+            if floatingFrameBeforeFullscreen != nil { layoutFullscreen(context) }
+        } else {
             isFullscreen = false
+            if let (frame, monitorRect) = floatingFrameBeforeFullscreen {
+                floatingFrameBeforeFullscreen = nil
+                // The window can have moved to another monitor while it was fullscreen
+                let target = workspace.workspaceMonitorInfo.visibleRect
+                lastFloatingSize = frame.size
+                setAxFrame(proportionalTopLeft(frame.topLeftCorner, size: frame.size, from: monitorRect, to: target), frame.size)
+            }
         }
     }
 
@@ -185,4 +198,15 @@ extension TilingContainer {
             }
         }
     }
+}
+
+/// The top-left corner that puts a frame of `size` at the same relative position inside `to` as `topLeft` had
+/// inside `from`, kept inside `to`
+func proportionalTopLeft(_ topLeft: Point, size: CGSize, from: Rect, to: Rect) -> Point {
+    let x = to.topLeftX + (topLeft.x - from.topLeftX) / from.width * to.width
+    let y = to.topLeftY + (topLeft.y - from.topLeftY) / from.height * to.height
+    return Point(
+        x: x.coerce(in: to.minX ... max(to.minX, to.maxX - size.width)),
+        y: y.coerce(in: to.minY ... max(to.minY, to.maxY - size.height)),
+    )
 }

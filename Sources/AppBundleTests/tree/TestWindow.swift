@@ -43,6 +43,17 @@ final class TestWindow: Window, CustomStringConvertible {
         _rect.map { CGSize(width: $0.width, height: $0.height) }
     }
 
+    /// Records the frame, so layout tests can read it back with getAxRect
+    override func setAxFrame(_ topLeft: Point?, _ size: CGSize?) {
+        let old = _rect ?? Rect(topLeftX: 0, topLeftY: 0, width: 0, height: 0)
+        _rect = Rect(
+            topLeftX: topLeft?.x ?? old.topLeftX,
+            topLeftY: topLeft?.y ?? old.topLeftY,
+            width: size?.width ?? old.width,
+            height: size?.height ?? old.height,
+        )
+    }
+
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { isMacosFullscreenForTest }
 
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { isMacosMinimizedForTest }
