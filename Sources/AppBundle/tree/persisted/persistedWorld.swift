@@ -49,10 +49,12 @@ struct PersistedWorkspace: Codable, Sendable {
         name = workspace.name
         mostRecentWindowId = workspace.mostRecentWindowRecursive.flatMap(PersistedWindowId.init)
         rootTilingNode = PersistedContainer(workspace.rootTilingContainer)
-        floatingWindows = workspace.floatingWindows.compactMap(PersistedWindow.init)
-        macosUnconventionalWindows =
-            workspace.macOsNativeHiddenAppsWindowsContainer.children.compactMap { PersistedWindow($0 as! Window) } +
-            workspace.macOsNativeFullscreenWindowsContainer.children.compactMap { PersistedWindow($0 as! Window) }
+        let parkedWindows = (workspace.macOsNativeHiddenAppsWindowsContainer.children + workspace.macOsNativeFullscreenWindowsContainer.children)
+            .map { $0 as! Window }
+        // A parked window that was floating is saved as floating. macosUnconventionalWindows has the other parked windows
+        let parkedFloatingWindows = parkedWindows.filter { $0.layoutReason == .macos(prevParentKind: .floatingWindowsContainer) }
+        floatingWindows = (workspace.floatingWindows + parkedFloatingWindows).compactMap(PersistedWindow.init)
+        macosUnconventionalWindows = (parkedWindows - parkedFloatingWindows).compactMap(PersistedWindow.init)
     }
 }
 
@@ -170,16 +172,18 @@ extension PersistedWorld {
                 let workspace = Workspace.getOrCreate(byName: persistedWorkspace.name)
                 _ = monitorInfo?.bindWorkspace(workspace)
                 for persistedWindow in persistedWorkspace.floatingWindows {
-                    persistedWindow.id.window?.bindAsFloatingWindow(to: workspace)
+                    guard let window = persistedWindow.id.window, !restoreParkedWindow(window, to: workspace, .floatingWindowsContainer) else { continue }
+                    window.bindAsFloatingWindow(to: workspace)
                 }
-                for persistedWindow in persistedWorkspace.macosUnconventionalWindows { // Will get fixed by normalizations
-                    persistedWindow.id.window?.bindAsFloatingWindow(to: workspace)
+                for persistedWindow in persistedWorkspace.macosUnconventionalWindows {
+                    guard let window = persistedWindow.id.window, !restoreParkedWindow(window, to: workspace, .tilingContainer) else { continue }
+                    window.bindAsFloatingWindow(to: workspace)
                 }
                 let prevRoot = workspace.rootTilingContainer
                 prevRoots.append(prevRoot)
                 potentialOrphans.append((workspace, prevRoot.allLeafWindowsRecursive))
                 let prevRootIndex = prevRoot.unbindFromParent().index
-                restoreTreeRecursive(persistedWorkspace.rootTilingNode, parent: workspace, index: prevRootIndex)
+                restoreTreeRecursive(persistedWorkspace.rootTilingNode, workspace, parent: workspace, index: prevRootIndex)
             }
         }
         for (workspace, windows) in potentialOrphans {
@@ -205,9 +209,29 @@ extension PersistedWorld {
     }
 }
 
+/// Restores the workspace of a window that normalizeLayoutReason has parked because the window is in macOS native
+/// fullscreen, minimized or hidden. The window stays parked until that state ends, and then it goes to prevParentKind.
+/// The kind that startup detected is unreliable, because minimized windows and windows of hidden apps look like dialogs.
+/// Returns false if the window isn't parked
+@MainActor
+private func restoreParkedWindow(_ window: Window, to workspace: Workspace, _ prevParentKind: WindowParentCases.Kind) -> Bool {
+    switch window.windowParentCases {
+        case .macosFullscreenWindowsContainer:
+            window.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+        case .macosHiddenAppsWindowsContainer:
+            window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+        case .macosMinimizedWindowsContainer: // The container is global
+            window.workspaceNameBeforeMinimize = workspace.name
+        case .tilingContainer, .floatingWindowsContainer, .macosPopupWindowsContainer, nil:
+            return false
+    }
+    window.layoutReason = .macos(prevParentKind: prevParentKind)
+    return true
+}
+
 @discardableResult
 @MainActor
-private func restoreTreeRecursive(_ persistedContainer: PersistedContainer, parent: NonLeafTreeNodeObject, index: Int) -> TilingContainer {
+private func restoreTreeRecursive(_ persistedContainer: PersistedContainer, _ workspace: Workspace, parent: NonLeafTreeNodeObject, index: Int) -> TilingContainer {
     let container = TilingContainer(
         parent: parent,
         adaptiveWeight: persistedContainer.weight,
@@ -219,12 +243,12 @@ private func restoreTreeRecursive(_ persistedContainer: PersistedContainer, pare
     for (persistedIndex, child) in persistedContainer.children.enumerated() {
         switch child {
             case .window(let w):
-                if let window = w.id.window {
+                if let window = w.id.window, !restoreParkedWindow(window, to: workspace, .tilingContainer) {
                     window.bind(to: container, adaptiveWeight: w.weight, index: INDEX_BIND_LAST)
                     restoredChildren[persistedIndex] = window
                 }
             case .container(let c):
-                restoredChildren[persistedIndex] = restoreTreeRecursive(c, parent: container, index: INDEX_BIND_LAST)
+                restoredChildren[persistedIndex] = restoreTreeRecursive(c, workspace, parent: container, index: INDEX_BIND_LAST)
         }
     }
     for persistedIndex in persistedContainer.childIndicesInMruOrder.reversed() {

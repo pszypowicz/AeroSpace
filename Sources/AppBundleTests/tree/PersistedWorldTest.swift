@@ -105,4 +105,126 @@ struct PersistedWorldTest {
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(2)]))
         assertEquals(b.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
     }
+
+    @Test func testRestoreKeepsNativeFullscreenWindowParked() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        window.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        let world = PersistedWorld(isDie: false)
+
+        try await detectAtStartup(asTiling: [tiled, window])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertTrue(window.parent === a.macOsNativeFullscreenWindowsContainer)
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+        assertEquals(a.mostRecentWindowRecursive, window)
+
+        window.isMacosFullscreenForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+    }
+
+    @Test func testRestoreKeepsHiddenAppWindowParked() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        parkAsHidden(window)
+        let world = PersistedWorld(isDie: false)
+
+        try await detectAtStartup(asTiling: [tiled], asFloating: [window])
+        parkAsHidden(window)
+        try await world.restore()
+        assertTrue(window.parent === a.macOsNativeHiddenAppsWindowsContainer)
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(a.floatingWindows, [])
+    }
+
+    @Test func testRestoreKeepsMinimizedWindowParked() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        let world = PersistedWorld(isDie: false)
+
+        window.isMacosMinimizedForTest = true
+        try await detectAtStartup(asTiling: [tiled], asFloating: [window])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertTrue(window.parent === macosMinimizedWindowsContainer)
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+
+        window.isMacosMinimizedForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(a.floatingWindows, [])
+    }
+
+    @Test func testRestoreKeepsParkedWindowsThatAreSavedAsTilingOrFloating() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let savedAsTiling = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        let savedAsFloating = TestWindow.new(id: 3, parent: a.floatingWindowsContainer)
+        assertEquals(tiled.focusWindow(), true)
+        let world = PersistedWorld(isDie: false)
+
+        savedAsFloating.isMacosFullscreenForTest = true
+        try await detectAtStartup(asTiling: [tiled, savedAsFloating], asFloating: [savedAsTiling])
+        parkAsHidden(savedAsTiling)
+        try await world.restore()
+        assertTrue(savedAsTiling.parent === a.macOsNativeHiddenAppsWindowsContainer)
+        assertTrue(savedAsFloating.parent === a.macOsNativeFullscreenWindowsContainer)
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+        assertEquals(a.floatingWindows, [])
+        assertEquals(a.mostRecentWindowRecursive, tiled)
+
+        savedAsFloating.isMacosFullscreenForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(a.floatingWindows, [savedAsFloating])
+    }
+
+    @Test func testRestoreKeepsParkedWindowsThatWereFloating() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let fullscreen = TestWindow.new(id: 1, parent: a.floatingWindowsContainer)
+        let hidden = TestWindow.new(id: 2, parent: a.floatingWindowsContainer)
+        fullscreen.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        parkAsHidden(hidden)
+        let world = PersistedWorld(isDie: false)
+
+        try await detectAtStartup(asTiling: [fullscreen, hidden])
+        parkAsHidden(hidden)
+        try await world.restore()
+        assertTrue(fullscreen.parent === a.macOsNativeFullscreenWindowsContainer)
+        assertTrue(hidden.parent === a.macOsNativeHiddenAppsWindowsContainer)
+
+        fullscreen.isMacosFullscreenForTest = false
+        try await normalizeLayoutReason()
+        assertEquals(a.floatingWindows.toSet(), [fullscreen, hidden])
+    }
+
+    /// Detects the windows in a single workspace and parks them according to their macOS native state, as the startup session does.
+    /// Startup detects windows that are minimized or belong to a hidden app as floating
+    private func detectAtStartup(asTiling: [Window], asFloating: [Window] = []) async throws {
+        let startup = Workspace.getOrCreate(byName: "startup")
+        for window in asTiling + asFloating {
+            window.layoutReason = .standard
+            let parent: NonLeafTreeNodeObject = asFloating.contains(window) ? startup.floatingWindowsContainer : startup.rootTilingContainer
+            window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        }
+        try await normalizeLayoutReason()
+        // restore() raises the focused window. Without one, the most recent window comes from the saved world
+        assertEquals(Workspace.getOrCreate(byName: "empty").focusWorkspace(), true)
+    }
+
+    /// Parks the window as normalizeLayoutReason does. The test app can't be hidden, so the next normalizeLayoutReason ends the state
+    private func parkAsHidden(_ window: Window) {
+        let workspace = window.nodeWorkspace.orDie()
+        window.layoutReason = .macos(prevParentKind: window.windowParentCases.orDie().kind)
+        window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
+    }
 }
