@@ -76,4 +76,33 @@ struct PersistedWorldTest {
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(3)]))
         assertEquals(startup.rootTilingContainer.layoutDescription, .h_tiles([.window(4)]))
     }
+
+    @Test func testRestoreTilesUnknownWindowOfSavedWorkspace() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        assertEquals(a.focusWorkspace(), true)
+        let world = PersistedWorld(isDie: false)
+        TestWindow.new(id: 1, parent: a.rootTilingContainer)
+
+        try await world.restore()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+    }
+
+    @Test func testRestoreTilesUnknownWindowOfNestedContainer() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let b = Workspace.getOrCreate(byName: "b")
+        let window = TestWindow.new(id: 1, parent: b.rootTilingContainer)
+        let world = PersistedWorld(isDie: false)
+        // Window.get(byId:) in tests doesn't see windows under a replaced root, so b has to take window 1 before a is restored
+        assertEquals(world.monitors.flatMap(\.workspaces).map(\.name).filter { $0 == "a" || $0 == "b" }, ["b", "a"])
+
+        TilingContainer.newVTiles(parent: a.rootTilingContainer, adaptiveWeight: 1).apply {
+            window.bind(to: $0, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+            TestWindow.new(id: 2, parent: $0)
+        }
+        assertEquals(a.focusWorkspace(), true)
+
+        try await world.restore()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(2)]))
+        assertEquals(b.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+    }
 }
