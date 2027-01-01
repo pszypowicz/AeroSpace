@@ -207,6 +207,76 @@ struct PersistedWorldTest {
         assertEquals(a.floatingWindows.toSet(), [fullscreen, hidden])
     }
 
+    @Test func testRestoreTilesWindowWhoseNativeFullscreenEnded() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        window.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        assertEquals(tiled.focusWindow(), true)
+        let world = PersistedWorld(isDie: false)
+
+        window.isMacosFullscreenForTest = false
+        try await detectAtStartup(asTiling: [tiled, window])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(a.floatingWindows, [])
+        assertEquals(a.mostRecentWindowRecursive, tiled)
+    }
+
+    @Test func testRestoreTilesWindowWhoseAppIsNoLongerHidden() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.rootTilingContainer)
+        parkAsHidden(window)
+        assertEquals(window.focusWindow(), true)
+        let world = PersistedWorld(isDie: false)
+
+        // The saved kind wins over the detected one
+        try await detectAtStartup(asTiling: [tiled], asFloating: [window])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(a.floatingWindows, [])
+        assertEquals(a.mostRecentWindowRecursive, window)
+    }
+
+    @Test func testRestoreFloatsWindowsThatWereFloatingBeforeTheStateEnded() async throws {
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let fullscreen = TestWindow.new(id: 2, parent: a.floatingWindowsContainer)
+        let hidden = TestWindow.new(id: 3, parent: a.floatingWindowsContainer)
+        fullscreen.isMacosFullscreenForTest = true
+        try await normalizeLayoutReason()
+        parkAsHidden(hidden)
+        let world = PersistedWorld(isDie: false)
+
+        fullscreen.isMacosFullscreenForTest = false
+        try await detectAtStartup(asTiling: [tiled, fullscreen, hidden])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1)]))
+        assertEquals(a.floatingWindows.toSet(), [fullscreen, hidden])
+    }
+
+    @Test func testRestoreTilesWindowWhoseNativeFullscreenEndedIfStartupWorkspaceIsSaved() async throws {
+        let startup = Workspace.getOrCreate(byName: "startup")
+        let a = Workspace.getOrCreate(byName: "a")
+        let tiled = TestWindow.new(id: 1, parent: a.rootTilingContainer)
+        let window = TestWindow.new(id: 2, parent: a.macOsNativeFullscreenWindowsContainer)
+        let world = PersistedWorld(isDie: false)
+        // Window.get(byId:) in tests doesn't see windows under a replaced root, so a has to be restored before startup
+        assertEquals(world.monitors.flatMap(\.workspaces).map(\.name).filter { $0 == "a" || $0 == "startup" }, ["a", "startup"])
+
+        let unknown = TestWindow.new(id: 3, parent: startup.rootTilingContainer)
+        try await detectAtStartup(asTiling: [tiled, window, unknown])
+        try await world.restore()
+        try await normalizeLayoutReason()
+        assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(2)]))
+        assertEquals(startup.rootTilingContainer.layoutDescription, .h_tiles([.window(3)]))
+    }
+
     /// Detects the windows in a single workspace and parks them according to their macOS native state, as the startup session does.
     /// Startup detects windows that are minimized or belong to a hidden app as floating
     private func detectAtStartup(asTiling: [Window], asFloating: [Window] = []) async throws {

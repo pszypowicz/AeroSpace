@@ -165,7 +165,8 @@ extension PersistedWorld {
         let topLeftCornerToMonitorInfo = globalUnsortedMonitorInfos.grouped { $0.rect.topLeftCorner }
 
         var potentialOrphans: [(workspace: Workspace, windows: [Window])] = []
-        var prevRoots: [TilingContainer] = [] // TreeNode.parent is weak. The roots must outlive the relayout of potentialOrphans
+        var windowsToTile: [(workspace: Workspace, window: Window)] = []
+        var prevRoots: [TilingContainer] = [] // TreeNode.parent is weak. The roots must outlive the relayout of their windows
         for monitor in monitors {
             let monitorInfo = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?.singleOrNil()
             for persistedWorkspace in monitor.workspaces {
@@ -177,7 +178,7 @@ extension PersistedWorld {
                 }
                 for persistedWindow in persistedWorkspace.macosUnconventionalWindows {
                     guard let window = persistedWindow.id.window, !restoreParkedWindow(window, to: workspace, .tilingContainer) else { continue }
-                    window.bindAsFloatingWindow(to: workspace)
+                    windowsToTile.append((workspace, window)) // The window isn't fullscreen or hidden anymore
                 }
                 let prevRoot = workspace.rootTilingContainer
                 prevRoots.append(prevRoot)
@@ -185,6 +186,9 @@ extension PersistedWorld {
                 let prevRootIndex = prevRoot.unbindFromParent().index
                 restoreTreeRecursive(persistedWorkspace.rootTilingNode, workspace, parent: workspace, index: prevRootIndex)
             }
+        }
+        for (workspace, window) in windowsToTile {
+            _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
         }
         for (workspace, windows) in potentialOrphans {
             for window in windows where window.nodeWorkspace == nil {
